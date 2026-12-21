@@ -126,7 +126,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.06;
 
 const scene = new THREE.Scene();
 scene.fog = null;
@@ -179,7 +179,7 @@ function buildEnvironment() {
     new THREE.SphereGeometry(3.4, 20, 14),
     new THREE.MeshBasicMaterial({ color: 0xfff6e4 })
   );
-  disc.position.copy(new THREE.Vector3(0.55, 0.62, 0.36).normalize().multiplyScalar(30));
+  disc.position.copy(new THREE.Vector3(0.72, 0.53, 0.48).normalize().multiplyScalar(30));
   envScene.add(disc);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -205,7 +205,7 @@ try {
 }
 
 /* ---------------- свет ---------------- */
-const sun = new THREE.DirectionalLight(0xffd9a4, 3.4);
+const sun = new THREE.DirectionalLight(0xffc98c, 3.3);
 sun.position.set(52, 72, 34);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -220,7 +220,7 @@ sun.shadow.normalBias = 0.028;
 scene.add(sun);
 scene.add(sun.target);
 
-const SUN_OFFSET = new THREE.Vector3(52, 72, 34);
+const SUN_OFFSET = new THREE.Vector3(54, 40, 36);
 const sunFocus = new THREE.Vector3();
 
 /* теневая камера едет за игроком (с привязкой к сетке — чтобы тень не «плыла») */
@@ -238,7 +238,7 @@ const rimLight = new THREE.DirectionalLight(0xffb877, 0.55);
 rimLight.position.set(-50, 35, -60);
 scene.add(rimLight);
 
-scene.add(new THREE.HemisphereLight(0xf0d6b0, 0x4a3a2c, 0.72));
+scene.add(new THREE.HemisphereLight(0xffd9ad, 0x4a3a2c, 0.65));
 scene.add(new THREE.AmbientLight(0xffe8cc, 0.12));
 
 /* ---------------- небо ---------------- */
@@ -287,7 +287,7 @@ function buildSky() {
   scene.add(dome);
 
   // солнце в дымке
-  const sunDir = new THREE.Vector3(0.55, 0.62, 0.36).normalize();
+  const sunDir = new THREE.Vector3(0.72, 0.53, 0.48).normalize();
   const sunPos = sunDir.clone().multiplyScalar(560);
 
   const halo = new THREE.Sprite(
@@ -744,9 +744,9 @@ function computeSectorStats() {
 }
 
 /* полоса по рельефу: от (x1,z1) до (x2,z2), ширина w */
-function pushRibbon(arr, x1, z1, x2, z2, w, lift) {
+function pushRibbon(arr, x1, z1, x2, z2, w) {
   const len = Math.hypot(x2 - x1, z2 - z1);
-  const steps = Math.max(2, Math.ceil(len / 2));
+  const steps = Math.max(2, Math.ceil(len / 0.6));
   const nx = (-(z2 - z1) / len) * (w / 2);
   const nz = ((x2 - x1) / len) * (w / 2);
 
@@ -756,7 +756,7 @@ function pushRibbon(arr, x1, z1, x2, z2, w, lift) {
     const t = i / steps;
     const x = x1 + (x2 - x1) * t;
     const z = z1 + (z2 - z1) * t;
-    const y = heightAt(x, z) + lift;
+    const y = heightAt(x, z) + crustY(x, z) + 0.025;
     const L = [x - nx, y, z - nz];
     const R = [x + nx, y, z + nz];
     if (prevL) {
@@ -768,9 +768,9 @@ function pushRibbon(arr, x1, z1, x2, z2, w, lift) {
   }
 }
 
-function ribbonMesh(segments, color, opacity, lift) {
+function ribbonMesh(segments, color, opacity) {
   const arr = [];
-  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.14, lift);
+  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.14);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
   const mat = new THREE.MeshBasicMaterial({
@@ -787,6 +787,26 @@ function ribbonMesh(segments, color, opacity, lift) {
   return mesh;
 }
 
+let sectorMountTimer = 0;
+let sectorMountDirty = false;
+
+/* линии секторов лежат на земле, поэтому их надо перестраивать, когда слой грязи меняется */
+function refreshSectorMounts() {
+  for (const m of [sectorLinesMesh, sectorBorderMesh, sectorHighlight]) {
+    if (!m) continue;
+    scene.remove(m);
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+  sectorLinesMesh = null;
+  sectorBorderMesh = null;
+  sectorHighlight = null;
+  highlightSector = -1;
+  buildSectorLines();
+  const cs = sectorOf(player.pos.x, player.pos.z);
+  rebuildSectorHighlight(cs % SECTORS, Math.floor(cs / SECTORS));
+}
+
 function buildSectorLines() {
   const inner = [];
   for (let i = 1; i < SECTORS; i++) {
@@ -794,7 +814,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.24, 0.4);
+  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.3);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -803,7 +823,7 @@ function buildSectorLines() {
     [HALF, HALF, -HALF, HALF],
     [-HALF, HALF, -HALF, -HALF],
   ];
-  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.35, 0.42);
+  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.42);
   scene.add(sectorBorderMesh);
 }
 
@@ -829,7 +849,7 @@ function rebuildSectorHighlight(sx, sz) {
     [x1, z1, x0, z1, 0.16],
     [x0, z1, x0, z0, 0.16],
   ];
-  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.72, 0.44);
+  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.8);
   scene.add(sectorHighlight);
 }
 
@@ -1017,7 +1037,7 @@ function buildDirt() {
     const bx = dp.getX(i);
     const bz = dp.getZ(i);
     crustNoise[i] =
-      (Math.sin(bx * 2.7 + bz * 1.9) * 0.62 + Math.sin(bx * 6.1 - bz * 5.3) * 0.38) * CRUST * 0.5;
+      (Math.sin(bx * 2.7 + bz * 1.9) * 0.62 + Math.sin(bx * 6.1 - bz * 5.3) * 0.38) * CRUST * 0.6;
   }
   const crustColors = new Float32Array(dp.count * 3).fill(1);
   dirtGeo.setAttribute('color', new THREE.BufferAttribute(crustColors, 3));
@@ -1107,6 +1127,7 @@ function updateCrust(recomputeNormals) {
 /* форма слоя задаётся геометрией, поэтому текстуру грязи перекрашивать не нужно */
 function updateDirtTexture() {
   dirtDirty = false;
+  sectorMountDirty = true;
   crustTimer += 1;
   updateCrust(crustTimer % 2 === 0);
 }
@@ -1705,6 +1726,7 @@ function makeVacuumModel() {
   const metal = PT.metal();
   const rubber = PT.rubber();
   const accent = PT.accent();
+  const CY = 0.115; // высота корпуса над кистью
 
   const body = new THREE.Mesh(
     latheZ([
@@ -1720,7 +1742,7 @@ function makeVacuumModel() {
     shell
   );
   body.rotation.y = Math.PI;
-  body.position.set(0, 0.078, -0.02);
+  body.position.set(0, CY, -0.02);
   g.add(body);
 
   const bellProfile = [];
@@ -1730,25 +1752,23 @@ function makeVacuumModel() {
   }
   const bell = new THREE.Mesh(latheZ(bellProfile, 40), metal);
   bell.rotation.y = Math.PI;
-  bell.position.set(0, 0.078, -0.235);
+  bell.position.set(0, CY, -0.235);
   g.add(bell);
 
   const lip = new THREE.Mesh(new THREE.TorusGeometry(0.149, 0.013, 12, 44), metal);
-  lip.position.set(0, 0.078, -0.385);
+  lip.position.set(0, CY, -0.385);
   g.add(lip);
 
-  // решётка в раструбе
   for (let i = 0; i < 5; i++) {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.155, 0.005), metal);
-    bar.position.set(0, 0.078, -0.3);
+    bar.position.set(0, CY, -0.3);
     bar.rotation.z = (i / 5) * Math.PI;
     g.add(bar);
   }
 
-  // кольца подсветки на раструбе
   for (let i = 0; i < 3; i++) {
     const r = new THREE.Mesh(new THREE.TorusGeometry(0.079 + i * 0.019, 0.0062, 8, 34), accent);
-    r.position.set(0, 0.078, -0.25 - i * 0.05);
+    r.position.set(0, CY, -0.25 - i * 0.05);
     toolRings.push(r);
     g.add(r);
   }
@@ -1766,28 +1786,65 @@ function makeVacuumModel() {
   });
   const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.13, 24, 1, true), canisterMat);
   canister.rotation.x = Math.PI / 2;
-  canister.position.set(0.082, 0.09, -0.1);
+  canister.position.set(0.082, CY + 0.012, -0.1);
   g.add(canister);
   const dustFill = new THREE.Mesh(
     new THREE.CylinderGeometry(0.046, 0.046, 0.07, 20),
     new THREE.MeshStandardMaterial({ color: 0x53412d, roughness: 0.95, metalness: 0.05 })
   );
   dustFill.rotation.x = Math.PI / 2;
-  dustFill.position.set(0.082, 0.09, -0.085);
+  dustFill.position.set(0.082, CY + 0.012, -0.085);
   g.add(dustFill);
 
-  // рукоять под кисть
-  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.054, 0.15, 0.066, 4, 0.026), rubber);
-  handle.position.set(0, -0.035, 0.015);
-  handle.rotation.x = 0.14;
-  g.add(handle);
+  for (let i = 0; i < 5; i++) {
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.006, 0.007), rubber);
+    vent.position.set(0, CY + 0.077, -0.055 - i * 0.026);
+    g.add(vent);
+  }
+
+  // вилка: две стойки от корпуса к перекладине
+  for (const sx of [-0.05, 0.05]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.16, 10), metal);
+    post.position.set(sx, 0.015, -0.015);
+    post.rotation.x = -0.16;
+    g.add(post);
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.014, 10), metal);
+    bolt.rotation.z = Math.PI / 2;
+    bolt.position.set(sx, -0.032, 0.0);
+    g.add(bolt);
+  }
+  const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.026, 0.055), metal);
+  yoke.position.set(0, CY - 0.078, -0.025);
+  g.add(yoke);
+
+  // перекладина, за которую держится кисть
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.2, 16), rubber);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, -0.03, 0.015);
+  g.add(bar);
+  for (const sx of [-0.099, 0.099]) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.013, 14), metal);
+    cap.rotation.z = Math.PI / 2;
+    cap.position.set(sx, -0.03, 0.015);
+    g.add(cap);
+  }
+
+  // спуск и манжета
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.046, 0.026), metal);
+  trigger.position.set(0, -0.075, -0.005);
+  trigger.rotation.x = 0.34;
+  g.add(trigger);
+  const wrist = new THREE.Mesh(new THREE.TorusGeometry(0.043, 0.011, 8, 18), rubber);
+  wrist.position.set(0, -0.088, 0.055);
+  wrist.rotation.x = Math.PI / 2 - 0.25;
+  g.add(wrist);
 
   // гофрошланг
   const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.14, -0.02),
-    new THREE.Vector3(0.03, 0.13, 0.12),
-    new THREE.Vector3(0.09, 0.02, 0.2),
-    new THREE.Vector3(0.14, -0.12, 0.16),
+    new THREE.Vector3(0, CY + 0.03, -0.01),
+    new THREE.Vector3(0.035, CY + 0.02, 0.13),
+    new THREE.Vector3(0.1, 0.0, 0.21),
+    new THREE.Vector3(0.15, -0.14, 0.17),
   ]);
   const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.018, 9, false), rubber);
   g.add(hose);
@@ -1801,13 +1858,6 @@ function makeVacuumModel() {
     g.add(rib);
   }
 
-  // вентиляционные прорези сверху
-  for (let i = 0; i < 5; i++) {
-    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.006, 0.007), rubber);
-    vent.position.set(0, 0.155, -0.055 - i * 0.026);
-    g.add(vent);
-  }
-
   return g;
 }
 
@@ -1817,6 +1867,7 @@ function makePlasmaModel() {
   const metal = PT.metal();
   const rubber = PT.rubber();
   const accent = PT.accent();
+  const CY = 0.105;
 
   const body = new THREE.Mesh(
     latheZ([
@@ -1832,19 +1883,17 @@ function makePlasmaModel() {
     shell
   );
   body.rotation.y = Math.PI;
-  body.position.set(0, 0.075, -0.05);
+  body.position.set(0, CY, -0.05);
   g.add(body);
 
-  // радиатор
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
     const fin = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.024, 0.11), metal);
-    fin.position.set(Math.cos(a) * 0.09, 0.075 + Math.sin(a) * 0.09, -0.16);
+    fin.position.set(Math.cos(a) * 0.09, CY + Math.sin(a) * 0.09, -0.16);
     fin.rotation.z = a - Math.PI / 2;
     g.add(fin);
   }
 
-  // кожух излучателя
   const shroud = new THREE.Mesh(
     latheZ([
       [0.0006, 0.0],
@@ -1856,10 +1905,9 @@ function makePlasmaModel() {
     metal
   );
   shroud.rotation.y = Math.PI;
-  shroud.position.set(0, 0.075, -0.265);
+  shroud.position.set(0, CY, -0.265);
   g.add(shroud);
 
-  // стеклянная камера с плазмой
   const core = new THREE.Mesh(
     new THREE.CylinderGeometry(0.036, 0.028, 0.12, 20, 1, false),
     new THREE.MeshPhysicalMaterial({
@@ -1874,44 +1922,67 @@ function makePlasmaModel() {
     })
   );
   core.rotation.x = Math.PI / 2;
-  core.position.set(0, 0.075, -0.315);
+  core.position.set(0, CY, -0.315);
   g.add(core);
 
   const coil = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.012, 10, 40), accent);
-  coil.position.set(0, 0.075, -0.09);
+  coil.position.set(0, CY, -0.09);
   toolRings.push(coil);
   g.add(coil);
 
   const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.009, 10, 40), accent);
-  coil2.position.set(0, 0.075, -0.215);
+  coil2.position.set(0, CY, -0.215);
   toolRings.push(coil2);
   g.add(coil2);
 
-  // три эмиттера
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.4;
     const prong = new THREE.Mesh(new RoundedBoxGeometry(0.019, 0.019, 0.16, 2, 0.008), metal);
-    prong.position.set(Math.cos(a) * 0.056, 0.075 + Math.sin(a) * 0.056, -0.36);
+    prong.position.set(Math.cos(a) * 0.056, CY + Math.sin(a) * 0.056, -0.36);
     prong.rotation.z = a;
     g.add(prong);
     const tip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), accent);
-    tip.position.set(Math.cos(a) * 0.056, 0.075 + Math.sin(a) * 0.056, -0.44);
+    tip.position.set(Math.cos(a) * 0.056, CY + Math.sin(a) * 0.056, -0.44);
     g.add(tip);
   }
 
-  // рукоять под кисть
-  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.052, 0.145, 0.064, 4, 0.024), rubber);
-  grip.position.set(0, -0.035, 0.02);
-  grip.rotation.x = 0.14;
-  g.add(grip);
+  // вилка и перекладина под кисть
+  for (const sx of [-0.048, 0.048]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.15, 10), metal);
+    post.position.set(sx, 0.012, -0.02);
+    post.rotation.x = -0.16;
+    g.add(post);
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.013, 10), metal);
+    bolt.rotation.z = Math.PI / 2;
+    bolt.position.set(sx, -0.03, 0.0);
+    g.add(bolt);
+  }
+  const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.024, 0.05), metal);
+  yoke.position.set(0, CY - 0.072, -0.03);
+  g.add(yoke);
 
-  // манометр
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.19, 16), rubber);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, -0.028, 0.012);
+  g.add(bar);
+  for (const sx of [-0.094, 0.094]) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 14), metal);
+    cap.rotation.z = Math.PI / 2;
+    cap.position.set(sx, -0.028, 0.012);
+    g.add(cap);
+  }
+
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.044, 0.024), metal);
+  trigger.position.set(0, -0.07, -0.008);
+  trigger.rotation.x = 0.34;
+  g.add(trigger);
+
   const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.011, 18), metal);
   gauge.rotation.x = Math.PI / 2;
-  gauge.position.set(0, 0.155, -0.06);
+  gauge.position.set(0, CY + 0.083, -0.06);
   g.add(gauge);
   const needle = new THREE.Mesh(new THREE.BoxGeometry(0.0022, 0.016, 0.002), accent);
-  needle.position.set(0, 0.159, -0.067);
+  needle.position.set(0, CY + 0.087, -0.067);
   needle.rotation.z = 0.7;
   g.add(needle);
 
@@ -3311,6 +3382,15 @@ function animate() {
   }
 
   updateSun();
+
+  if (sectorMountDirty) {
+    sectorMountTimer += dt;
+    if (sectorMountTimer > 1.2) {
+      sectorMountTimer = 0;
+      sectorMountDirty = false;
+      refreshSectorMounts();
+    }
+  }
 
   for (const g of garbageItems) {
     if (!g.alive) continue;
