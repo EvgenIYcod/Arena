@@ -1762,7 +1762,7 @@ function makeVacuumModel() {
 
   // предохранительная решётка в раструбе
   for (let i = 0; i < 5; i++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.26, 0.005), metal);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.17, 0.005), metal);
     bar.position.z = -0.09;
     bar.rotation.z = (i / 5) * Math.PI;
     g.add(bar);
