@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Лунная уборка — 3D</title>
+<title>СВАЛКА — 3D</title>
 <link rel="stylesheet" href="style.css" />
 <script type="importmap">
 {
@@ -16,6 +16,7 @@
 </head>
 <body>
 <canvas id="scene"></canvas>
+<div id="vignette"></div>
 
 <!-- ====== Космические иконки ====== -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -83,6 +84,14 @@
       <path d="M4.2 5a10.6 10.6 0 0 0 0 14" opacity=".5" />
       <path d="M19.8 5a10.6 10.6 0 0 1 0 14" opacity=".5" />
     </symbol>
+    <symbol id="ic-dust" viewBox="0 0 24 24">
+      <path d="M3.6 17.6h16.8c0-3.4-3.7-6-8.4-6s-8.4 2.6-8.4 6Z" />
+      <path d="M8.4 8.6h.01M12 6.2h.01M15.8 8.4h.01" stroke-width="2.4" />
+    </symbol>
+    <symbol id="ic-scrap" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3.4" />
+      <path d="M12 3.4v3M12 17.6v3M20.6 12h-3M6.4 12h-3M18.1 5.9l-2.1 2.1M8 16l-2.1 2.1M18.1 18.1 16 16M8 8 5.9 5.9" />
+    </symbol>
     <symbol id="ic-lock" viewBox="0 0 24 24">
       <rect x="5.6" y="10.4" width="12.8" height="9.6" rx="2.6" />
       <path d="M8.6 10.4V8a3.4 3.4 0 0 1 6.8 0v2.4" />
@@ -99,29 +108,42 @@
 
 <!-- ======== HUD ======== -->
 <div id="hud" class="hidden">
-  <div class="hud-top">
-    <div class="stat">
-      <svg class="icon stat-icon"><use href="#ic-coin" /></svg>
-      <div class="stat-body">
-        <span class="stat-label">Баланс</span>
-        <span class="stat-value" id="money">0 ₡</span>
-      </div>
+  <!-- компас -->
+  <div class="compass">
+    <div class="compass-win"><div class="compass-track" id="compass-track"></div></div>
+    <div class="compass-pin"></div>
+  </div>
+
+  <!-- левая панель: инструмент -->
+  <div class="hud-panel p-left">
+    <div class="panel-head">
+      <svg class="icon tiny"><use href="#ic-brush" /></svg>
+      <span>ИНСТРУМЕНТ</span>
+      <b id="tool-name">Щётка · 1</b>
     </div>
-    <div class="stat">
-      <svg class="icon stat-icon"><use href="#ic-radar" /></svg>
-      <div class="stat-body">
-        <span class="stat-label">Очищено</span>
-        <span class="stat-value" id="progress">0%</span>
-        <div class="mini-bar"><div id="progress-fill"></div></div>
-      </div>
+    <div class="slots" id="tool-slots">
+      <div class="slot on" data-slot="0"><svg class="icon"><use href="#ic-brush" /></svg><span class="slot-key">ЛКМ</span></div>
+      <div class="slot" data-slot="1"><svg class="icon"><use href="#ic-vacuum" /></svg><span class="slot-key">II</span></div>
+      <div class="slot" data-slot="2"><svg class="icon"><use href="#ic-plasma" /></svg><span class="slot-key">III</span></div>
     </div>
-    <div class="stat">
-      <svg class="icon stat-icon"><use href="#ic-map" /></svg>
-      <div class="stat-body">
-        <span class="stat-label">Сектор</span>
-        <span class="stat-value small" id="sector">A-1 · 0%</span>
-      </div>
+    <div class="row"><span class="lbl">СЕКТОР</span><b id="sector">A-1 · 0%</b></div>
+    <div class="seg-bar"><i id="progress-fill"></i></div>
+    <div class="row"><span class="lbl">ОЧИЩЕНО</span><b id="progress">0 м²</b></div>
+  </div>
+
+  <!-- правая панель: рюкзак -->
+  <div class="hud-panel p-right">
+    <div class="panel-head">
+      <svg class="icon tiny"><use href="#ic-bag" /></svg>
+      <span>РЮКЗАК</span>
+      <b id="bag-text">0 / 100</b>
     </div>
+    <div class="inv">
+      <div class="inv-slot"><svg class="icon"><use href="#ic-dust" /></svg><b id="inv-dirt">0</b></div>
+      <div class="inv-slot"><svg class="icon"><use href="#ic-scrap" /></svg><b id="inv-scrap">0</b></div>
+      <div class="inv-slot coin"><svg class="icon"><use href="#ic-coin" /></svg><b id="money">0 ₡</b></div>
+    </div>
+    <div class="seg-bar"><i id="bag-fill"></i></div>
   </div>
 
   <!-- Мини-карта -->
@@ -134,10 +156,9 @@
       <span>M</span>
     </button>
     <div class="map-mini-legend">
-      <span><i class="dot dust"></i>пыль</span>
+      <span><i class="dot dust"></i>грязь</span>
       <span><i class="dot scrap"></i>лом</span>
-      <span><i class="dot depot"></i>база</span>
-      <span><i class="dot sector"></i>сектор</span>
+      <span><i class="dot depot"></i>приёмка</span>
     </div>
   </div>
 
@@ -148,16 +169,8 @@
 
   <div id="prompt"></div>
 
-  <div class="hud-bottom">
-    <div class="bag">
-      <svg class="icon bag-icon"><use href="#ic-bag" /></svg>
-      <div class="bag-bar"><div id="bag-fill"></div></div>
-      <span id="bag-text">0 / 100</span>
-      <span id="tool-name" class="tool-chip">Щётка · ур. 1</span>
-    </div>
-    <div class="keys">
-      WASD — идти · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · M — карта · Tab — магазин · Esc — пауза
-    </div>
+  <div class="hud-keys">
+    WASD · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · M — карта · Tab — магазин
   </div>
 
   <div id="banner" class="hidden"></div>
@@ -187,10 +200,10 @@
 <div id="start" class="overlay">
   <div class="panel">
     <div class="logo">
-      <svg class="icon logo-icon"><use href="#ic-planet" /></svg>
+      <svg class="icon logo-icon"><use href="#ic-scrap" /></svg>
     </div>
-    <h1>ЛУННАЯ УБОРКА</h1>
-    <p class="tagline">Вся поверхность Луны покрыта толстым слоем грязи. Начни с обычной щётки, сдавай грязь на пункт приёма, прокачивай инструмент — и доберись до плазменного очистителя.</p>
+    <h1>СВАЛКА</h1>
+    <p class="tagline">Выжженная пустыня, ржавые бочки и кучи металлолома до горизонта. Ты — рабочий манипулятор, которому досталась смена по расчистке участка. Чисти, сдавай на приёмку, прокачивай инструмент.</p>
 
     <div class="controls-grid">
       <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> движение</div>
@@ -198,13 +211,13 @@
       <div><kbd>Shift</kbd> бег</div>
       <div><kbd>Space</kbd> прыжок</div>
       <div><kbd>ЛКМ</kbd> убирать / всасывать</div>
-      <div><kbd>E</kbd> сдать мусор на базе</div>
+      <div><kbd>E</kbd> сдать мусор на приёмке</div>
       <div><kbd>M</kbd> карта участка</div>
       <div><kbd>Tab</kbd> магазин улучшений</div>
     </div>
 
     <div class="task">
-      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Пол разбит на <b>64 сектора</b>: сектор, в котором стоишь, подсвечен, за полностью вычищенный дают бонус. Когда рюкзак полон, неси на базу (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
+      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Пол разбит на <b>64 сектора</b>: сектор, в котором стоишь, подсвечен, за полностью вычищенный дают бонус. Когда рюкзак полон, неси на приёмку (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
     </div>
 
     <button id="btn-start" class="primary">Начать смену</button>
@@ -230,7 +243,7 @@
     <div class="shop-head">
       <div>
         <h2><svg class="icon h-icon"><use href="#ic-brush" /></svg> МАСТЕРСКАЯ</h2>
-        <div class="shop-sub">ТЕРМИНАЛ СНАБЖЕНИЯ · ЛУНА-1</div>
+        <div class="shop-sub">ТЕРМИНАЛ СНАБЖЕНИЯ · ЮЖНЫЙ УЧАСТОК</div>
       </div>
       <div class="shop-money"><svg class="icon h-icon"><use href="#ic-coin" /></svg> <span id="shop-money">0 ₡</span></div>
     </div>

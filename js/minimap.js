@@ -3,17 +3,17 @@
    ========================================================= */
 
 const C = {
-  bgInner: '#0e1a2b',
-  bgOuter: '#060a12',
-  grid: 'rgba(79, 227, 245, 0.10)',
-  gridStrong: 'rgba(79, 227, 245, 0.22)',
-  craterFill: 'rgba(6, 10, 18, 0.55)',
-  craterRim: 'rgba(150, 180, 215, 0.16)',
-  scrap: '#ffc95c',
-  scrapEdge: '#8a5f18',
-  depot: '#4fe3f5',
-  player: '#ffffff',
-  glow: 'rgba(79, 227, 245, 0.55)',
+  bgInner: '#2a2018',
+  bgOuter: '#120c08',
+  grid: 'rgba(255, 181, 74, 0.1)',
+  gridStrong: 'rgba(255, 181, 74, 0.24)',
+  craterFill: 'rgba(14, 10, 6, 0.5)',
+  craterRim: 'rgba(255, 220, 180, 0.16)',
+  scrap: '#ffd48a',
+  scrapEdge: '#8a5418',
+  depot: '#ffb54a',
+  player: '#fff6e6',
+  glow: 'rgba(255, 181, 74, 0.55)',
 };
 
 function fitCanvas(canvas, fallback) {
@@ -64,7 +64,7 @@ function drawPlayer(ctx, cx, cy, yaw) {
   ctx.shadowBlur = 10;
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(79, 227, 245, 0.9)';
+  ctx.strokeStyle = 'rgba(255, 181, 74, 0.9)';
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
@@ -74,7 +74,7 @@ function drawDepot(ctx, sx, sy, scale) {
   const r = Math.max(5, 3.4 * scale);
   ctx.beginPath();
   ctx.arc(sx, sy, r, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(79, 227, 245, 0.14)';
+  ctx.fillStyle = 'rgba(255, 181, 74, 0.14)';
   ctx.fill();
   ctx.strokeStyle = C.depot;
   ctx.lineWidth = 1.6;
@@ -150,7 +150,7 @@ export function drawRadar(canvas, data) {
   const ssz = data.worldSize / nSec;
   const halfW = data.worldSize / 2;
   ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(159, 246, 255, 0.16)';
+  ctx.strokeStyle = 'rgba(255, 226, 180, 0.16)';
   for (let i = 0; i <= nSec; i++) {
     const g = -halfW + i * ssz;
     if (Math.abs(g - px) <= range) {
@@ -170,7 +170,7 @@ export function drawRadar(canvas, data) {
   // текущий сектор
   const csx = Math.min(nSec - 1, Math.max(0, Math.floor((px + halfW) / ssz)));
   const csz = Math.min(nSec - 1, Math.max(0, Math.floor((pz + halfW) / ssz)));
-  ctx.strokeStyle = 'rgba(159, 246, 255, 0.5)';
+  ctx.strokeStyle = 'rgba(255, 226, 180, 0.5)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(toX(-halfW + csx * ssz), toY(-halfW + csz * ssz), ssz * scale, ssz * scale);
 
@@ -222,7 +222,7 @@ export function drawRadar(canvas, data) {
 
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(79, 227, 245, 0.45)';
+  ctx.strokeStyle = 'rgba(255, 181, 74, 0.45)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -231,8 +231,8 @@ export function drawRadar(canvas, data) {
   ctx.translate(cx, cy);
   ctx.rotate(-data.player.yaw);
   const coneGrad = ctx.createLinearGradient(0, 0, 0, -R * 0.85);
-  coneGrad.addColorStop(0, 'rgba(79, 227, 245, 0.16)');
-  coneGrad.addColorStop(1, 'rgba(79, 227, 245, 0)');
+  coneGrad.addColorStop(0, 'rgba(255, 181, 74, 0.16)');
+  coneGrad.addColorStop(1, 'rgba(255, 181, 74, 0)');
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.arc(0, 0, R * 0.85, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
@@ -255,8 +255,8 @@ export function drawFullMap(canvas, data) {
   ctx.clearRect(0, 0, w, h);
 
   const grad = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R);
-  grad.addColorStop(0, '#0d1727');
-  grad.addColorStop(1, '#050810');
+  grad.addColorStop(0, '#241a12');
+  grad.addColorStop(1, '#0e0906');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -287,7 +287,7 @@ export function drawFullMap(canvas, data) {
   // границы секторов
   const nSec = data.sectors || 8;
   const ssz = data.worldSize / nSec;
-  ctx.strokeStyle = 'rgba(159, 246, 255, 0.3)';
+  ctx.strokeStyle = 'rgba(255, 226, 180, 0.3)';
   ctx.lineWidth = 1;
   for (let i = 1; i < nSec; i++) {
     const p = -half + i * ssz;
@@ -323,9 +323,9 @@ export function drawFullMap(canvas, data) {
     const x0 = toX(-half + sx * ssz);
     const z0 = toY(-half + sz * ssz);
     const w = ssz * scale;
-    ctx.fillStyle = 'rgba(159, 246, 255, 0.09)';
+    ctx.fillStyle = 'rgba(255, 226, 180, 0.09)';
     ctx.fillRect(x0, z0, w, w);
-    ctx.strokeStyle = 'rgba(159, 246, 255, 0.8)';
+    ctx.strokeStyle = 'rgba(255, 226, 180, 0.8)';
     ctx.lineWidth = 1.6;
     ctx.strokeRect(x0, z0, w, w);
   }
@@ -341,9 +341,9 @@ export function drawFullMap(canvas, data) {
     for (let sz = 0; sz < nSec; sz++) {
       for (let sx = 0; sx < nSec; sx++) {
         const pct = Math.round(data.sectorStats[sz * nSec + sx] * 100);
-        if (pct >= 100) ctx.fillStyle = 'rgba(110, 240, 192, 0.95)';
-        else if (pct > 0) ctx.fillStyle = 'rgba(225, 239, 248, 0.8)';
-        else ctx.fillStyle = 'rgba(150, 172, 192, 0.32)';
+        if (pct >= 100) ctx.fillStyle = 'rgba(255, 214, 140, 0.95)';
+        else if (pct > 0) ctx.fillStyle = 'rgba(255, 238, 214, 0.82)';
+        else ctx.fillStyle = 'rgba(206, 178, 146, 0.34)';
         ctx.fillText(`${pct}%`, toX(-half + (sx + 0.5) * ssz), toY(-half + (sz + 0.5) * ssz));
       }
     }
@@ -353,7 +353,7 @@ export function drawFullMap(canvas, data) {
 
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(79, 227, 245, 0.4)';
+  ctx.strokeStyle = 'rgba(255, 181, 74, 0.4)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 }
