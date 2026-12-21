@@ -9,7 +9,8 @@ import { drawRadar, drawFullMap, mapStats } from './minimap.js';
 
 /* =========================================================
    ЛУННАЯ УБОРКА — стилизованный 3D-прототип
-   Three.js / WebGL2 + bloom, мини-карта
+   Вся поверхность Луны покрыта грязью, 3 инструмента,
+   прокачка, экономика, мини-карта
    ========================================================= */
 
 /* ---------------- утилиты ---------------- */
@@ -27,69 +28,57 @@ function mulberry32(seed) {
   };
 }
 
-const SAVE_KEY = 'moon-cleanup-save-v2';
-const WORLD_SIZE = 220;
+const SAVE_KEY = 'moon-cleanup-save-v3';
+const WORLD_SIZE = 140;
+const DIRT_RES = 256;              // сетка грязи (ячеек по стороне)
+const DIRT_TEX = 768;              // разрешение текстуры грязи
+const CELL_SIZE = WORLD_SIZE / DIRT_RES;
+const CELL_AREA = CELL_SIZE * CELL_SIZE;
+const HALF = WORLD_SIZE / 2;
 
 /* ---------------- конфиг ---------------- */
-const UPGRADES = [
-  {
-    id: 'brush',
-    icon: 'ic-brush',
-    name: 'Щётка-пылесос',
-    desc: 'Скорость уборки лунной пыли',
-    values: [7, 11, 17, 25],
-    costs: [0, 60, 180, 400],
-    format: (v) => `${v} ед/с`,
-  },
-  {
-    id: 'bag',
-    icon: 'ic-bag',
-    name: 'Рюкзак',
-    desc: 'Сколько мусора уносится за один рейс',
-    values: [60, 100, 150, 210],
-    costs: [0, 60, 170, 380],
-    format: (v) => `${v} ед`,
-  },
-  {
-    id: 'boots',
-    icon: 'ic-boots',
-    name: 'Лунные ботинки',
-    desc: 'Скорость передвижения',
-    values: [5.4, 6.4, 7.6],
-    costs: [0, 100, 260],
-    format: (v) => `${v.toFixed(1)} м/с`,
-  },
-  {
-    id: 'vacuum',
-    icon: 'ic-magnet',
-    name: 'Радиус захвата',
-    desc: 'Дальность всасывания пыли и обломков',
-    values: [3.6, 4.6, 5.8],
-    costs: [0, 130, 320],
-    format: (v) => `${v.toFixed(1)} м`,
-  },
+const TOOL = {
+  names: ['Щётка', 'Пылесос', 'Плазма-очиститель'],
+  icons: ['ic-brush', 'ic-vacuum', 'ic-plasma'],
+  radius: [1.7, 1.9, 2.1, 2.5, 2.8, 3.1, 3.7, 4.2, 4.7],
+  power: [22, 28, 35, 45, 58, 72, 95, 120, 150],
+  costs: [0, 120, 220, 380, 600, 900, 1250, 1700, 2200],
+};
+
+const BAG = {
+  values: [100, 160, 240, 340, 460],
+  costs: [0, 150, 350, 650, 1000],
+};
+
+const BOOTS = {
+  values: [5.4, 6.2, 7.0, 7.8],
+  costs: [0, 150, 350, 600],
+};
+
+const PRICE = 8;                   // ₡ за единицу грязи
+const MILESTONES = [
+  { area: 200, bonus: 300 },
+  { area: 600, bonus: 600 },
+  { area: 1500, bonus: 1200 },
+  { area: 3000, bonus: 2500 },
 ];
-
-const PRICE = { dust: 3, garbage: 10 };
-const ZONE_BONUS = 750;
 const DEPOT_POS = { x: 0, z: 0 };
-const DEPOT_RADIUS = 5.0;
-
-const upg = (id) => UPGRADES.find((u) => u.id === id);
-const upgValue = (id) => upg(id).values[state.upgrades[id]];
-const upgLevel = (id) => state.upgrades[id];
+const DEPOT_RADIUS = 4.6;
 
 /* ---------------- состояние ---------------- */
 const state = {
   money: 0,
-  bagDust: 0,
-  bagGarbage: 0,
-  upgrades: { brush: 0, bag: 0, boots: 0, vacuum: 0 },
-  finished: false,
+  bag: 0,
+  toolLevel: 0,
+  bagLevel: 0,
+  bootsLevel: 0,
+  milestones: 0,
 };
 
-const bagTotal = () => state.bagDust + state.bagGarbage;
-const capacity = () => upgValue('bag');
+const capacity = () => BAG.values[state.bagLevel];
+const toolTier = (lvl = state.toolLevel) => (lvl < 3 ? 0 : lvl < 6 ? 1 : 2);
+const toolRadius = () => TOOL.radius[state.toolLevel];
+const toolPower = () => TOOL.power[state.toolLevel];
 
 /* ---------------- DOM ---------------- */
 const canvas = document.getElementById('scene');
@@ -99,8 +88,6 @@ const pauseScreen = document.getElementById('pause');
 const shopScreen = document.getElementById('shop');
 const shopList = document.getElementById('shop-list');
 const shopMoney = document.getElementById('shop-money');
-const winScreen = document.getElementById('win');
-const winText = document.getElementById('win-text');
 const promptEl = document.getElementById('prompt');
 const crosshair = document.getElementById('crosshair');
 const bannerEl = document.getElementById('banner');
@@ -109,6 +96,7 @@ const progressEl = document.getElementById('progress');
 const progressFill = document.getElementById('progress-fill');
 const bagFill = document.getElementById('bag-fill');
 const bagText = document.getElementById('bag-text');
+const toolNameEl = document.getElementById('tool-name');
 const minimapCanvas = document.getElementById('minimap');
 const bigmapScreen = document.getElementById('bigmap');
 const bigmapCanvas = document.getElementById('bigmap-canvas');
@@ -131,9 +119,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x1a2440, 105, 300);
+scene.fog = new THREE.Fog(0x1a2440, 62, 190);
 
-const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 2000);
+const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 1600);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
@@ -148,47 +136,40 @@ try {
   composer = new EffectComposer(renderer, rt);
   composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.28,
-    0.55,
-    0.95
-  );
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.55, 0.95);
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
 } catch (err) {
   composer = null;
 }
 
-/* ---------------- окружение для бликов ---------------- */
+/* ---------------- окружение ---------------- */
 try {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envRT = pmrem.fromScene(new RoomEnvironment(), 0.06);
   scene.environment = envRT.texture;
   if ('environmentIntensity' in scene) scene.environmentIntensity = 0.35;
   pmrem.dispose();
-} catch (_) {
-  /* без env-карты игра тоже работает */
-}
+} catch (_) {}
 
 /* ---------------- свет ---------------- */
 const sun = new THREE.DirectionalLight(0xfff0d6, 3.1);
-sun.position.set(72, 98, 46);
+sun.position.set(52, 72, 34);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 300;
-sun.shadow.camera.left = -90;
-sun.shadow.camera.right = 90;
-sun.shadow.camera.top = 90;
-sun.shadow.camera.bottom = -90;
+sun.shadow.camera.far = 260;
+sun.shadow.camera.left = -70;
+sun.shadow.camera.right = 70;
+sun.shadow.camera.top = 70;
+sun.shadow.camera.bottom = -70;
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.035;
 scene.add(sun);
 scene.add(sun.target);
 
 const rimLight = new THREE.DirectionalLight(0x6f8cff, 0.85);
-rimLight.position.set(-60, 40, -70);
+rimLight.position.set(-50, 35, -60);
 scene.add(rimLight);
 
 scene.add(new THREE.HemisphereLight(0x9fb4d8, 0x1a1622, 0.85));
@@ -222,7 +203,6 @@ function makeEarthTexture() {
   ctx.fillRect(0, 0, w, h);
 
   const rand = mulberry32(9091);
-  // материки
   for (let i = 0; i < 46; i++) {
     const x = rand() * w;
     const y = 40 + rand() * (h - 80);
@@ -236,7 +216,6 @@ function makeEarthTexture() {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
-  // облака
   for (let i = 0; i < 70; i++) {
     const x = rand() * w;
     const y = rand() * h;
@@ -246,7 +225,6 @@ function makeEarthTexture() {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
-  // полюса
   const poleTop = ctx.createLinearGradient(0, 0, 0, 46);
   poleTop.addColorStop(0, 'rgba(240,248,255,0.85)');
   poleTop.addColorStop(1, 'rgba(240,248,255,0)');
@@ -264,8 +242,8 @@ function makeEarthTexture() {
 }
 
 function buildSky() {
-  // градиентный купол
-  const geo = new THREE.SphereGeometry(900, 32, 20);
+  const domeRadius = 760;
+  const geo = new THREE.SphereGeometry(domeRadius, 32, 20);
   const pos = geo.attributes.position;
   const colors = [];
   const zenith = new THREE.Color(0x04060e);
@@ -274,7 +252,7 @@ function buildSky() {
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
-    const t = clamp((pos.getY(i) / 900 + 1) / 2, 0, 1);
+    const t = clamp((pos.getY(i) / domeRadius + 1) / 2, 0, 1);
     if (t < 0.52) tmp.copy(horizon).lerp(middle, t / 0.52);
     else tmp.copy(middle).lerp(zenith, (t - 0.52) / 0.48);
     colors.push(tmp.r, tmp.g, tmp.b);
@@ -283,20 +261,14 @@ function buildSky() {
 
   const dome = new THREE.Mesh(
     geo,
-    new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    })
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
   );
   dome.renderOrder = -3;
   scene.add(dome);
 
-  // звёзды — два слоя
   const layers = [
-    { count: 2000, size: 1.3, opacity: 0.85, radius: [600, 760] },
-    { count: 380, size: 2.6, opacity: 0.95, radius: [560, 720] },
+    { count: 1800, size: 1.3, opacity: 0.85, radius: [560, 700] },
+    { count: 340, size: 2.6, opacity: 0.95, radius: [520, 660] },
   ];
   const rand = mulberry32(777);
   for (const layer of layers) {
@@ -311,57 +283,58 @@ function buildSky() {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const m = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: layer.size,
-      sizeAttenuation: false,
-      transparent: true,
-      opacity: layer.opacity,
-      depthWrite: false,
-      fog: false,
-    });
-    const pts = new THREE.Points(g, m);
+    const pts = new THREE.Points(
+      g,
+      new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: layer.size,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: layer.opacity,
+        depthWrite: false,
+        fog: false,
+      })
+    );
     pts.renderOrder = -2;
     scene.add(pts);
   }
 
-  // туманности
   const nebulaTex = makeGlowTexture('rgba(150,120,255,0.5)', 'rgba(90,70,190,0.16)');
   const nebulaTex2 = makeGlowTexture('rgba(90,210,255,0.4)', 'rgba(30,110,190,0.14)');
   const nrand = mulberry32(1212);
   for (let i = 0; i < 9; i++) {
-    const mat = new THREE.SpriteMaterial({
-      map: i % 2 ? nebulaTex : nebulaTex2,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 0.32 + nrand() * 0.25,
-      depthWrite: false,
-      fog: false,
-    });
-    const sprite = new THREE.Sprite(mat);
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: i % 2 ? nebulaTex : nebulaTex2,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.32 + nrand() * 0.25,
+        depthWrite: false,
+        fog: false,
+      })
+    );
     const theta = nrand() * Math.PI * 2;
     const phi = Math.acos(0.25 + nrand() * 0.7);
-    const r = 620;
+    const r = 540;
     sprite.position.set(
       Math.sin(phi) * Math.cos(theta) * r,
       Math.cos(phi) * r * 0.7,
       Math.sin(phi) * Math.sin(theta) * r
     );
-    const s = 200 + nrand() * 320;
+    const s = 180 + nrand() * 280;
     sprite.scale.set(s, s * (0.5 + nrand() * 0.5), 1);
     scene.add(sprite);
   }
 
-  // Земля
   const earth = new THREE.Mesh(
-    new THREE.SphereGeometry(24, 48, 48),
+    new THREE.SphereGeometry(19, 48, 48),
     new THREE.MeshBasicMaterial({ map: makeEarthTexture(), fog: false })
   );
-  earth.position.set(-210, 135, -280);
+  earth.position.set(-170, 110, -230);
   scene.add(earth);
 
   const atmo = new THREE.Mesh(
-    new THREE.SphereGeometry(26, 32, 32),
+    new THREE.SphereGeometry(21, 32, 32),
     new THREE.MeshBasicMaterial({
       color: 0x6aa8ff,
       transparent: true,
@@ -374,7 +347,6 @@ function buildSky() {
   atmo.position.copy(earth.position);
   scene.add(atmo);
 
-  // сияние Солнца
   const sunGlow = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: makeGlowTexture('rgba(255,255,245,1)', 'rgba(255,220,150,0.35)'),
@@ -384,8 +356,8 @@ function buildSky() {
       fog: false,
     })
   );
-  sunGlow.position.set(400, 560, 270);
-  sunGlow.scale.set(190, 190, 1);
+  sunGlow.position.set(330, 460, 220);
+  sunGlow.scale.set(160, 160, 1);
   scene.add(sunGlow);
 }
 
@@ -394,26 +366,26 @@ const CRATERS = [];
 {
   const rand = mulberry32(4242);
   let guard = 0;
-  while (CRATERS.length < 12 && guard++ < 500) {
+  while (CRATERS.length < 10 && guard++ < 500) {
     const angle = rand() * Math.PI * 2;
-    const dist = 26 + rand() * 72;
+    const dist = 16 + rand() * 40;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
-    const r = 7 + rand() * 11;
-    if (Math.hypot(x - DEPOT_POS.x, z - DEPOT_POS.z) < r + 14) continue;
-    if (CRATERS.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + r + 3)) continue;
-    CRATERS.push({ x, z, r, depth: 1.5 + rand() * 2.3 });
+    const r = 5 + rand() * 6;
+    if (Math.hypot(x - DEPOT_POS.x, z - DEPOT_POS.z) < r + 11) continue;
+    if (CRATERS.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + r + 2.5)) continue;
+    CRATERS.push({ x, z, r, depth: 1.1 + rand() * 1.7 });
   }
 }
 
 function heightAt(x, z) {
   let h =
-    Math.sin(x * 0.045) * 1.45 +
-    Math.cos(z * 0.05) * 1.25 +
-    Math.sin((x + z) * 0.028) * 1.9 +
-    Math.sin(x * 0.12) * Math.cos(z * 0.1) * 0.35 +
-    Math.sin(x * 0.31 + z * 0.22) * 0.14 +
-    Math.cos(z * 0.28 - x * 0.19) * 0.11;
+    Math.sin(x * 0.05) * 1.15 +
+    Math.cos(z * 0.055) * 1.0 +
+    Math.sin((x + z) * 0.032) * 1.5 +
+    Math.sin(x * 0.13) * Math.cos(z * 0.11) * 0.3 +
+    Math.sin(x * 0.34 + z * 0.24) * 0.12 +
+    Math.cos(z * 0.3 - x * 0.21) * 0.1;
 
   for (const c of CRATERS) {
     const d = Math.hypot(x - c.x, z - c.z);
@@ -426,12 +398,14 @@ function heightAt(x, z) {
   }
 
   const dDepot = Math.hypot(x - DEPOT_POS.x, z - DEPOT_POS.z);
-  const flat = clamp((dDepot - 9) / 18, 0, 1);
+  const flat = clamp((dDepot - 7) / 14, 0, 1);
   return h * flat;
 }
 
+let terrainGeo = null;
+
 function buildTerrain() {
-  const segments = 186;
+  const segments = 170;
   const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
   geo.rotateX(-Math.PI / 2);
 
@@ -465,6 +439,7 @@ function buildTerrain() {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  terrainGeo = geo;
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -476,20 +451,20 @@ function buildTerrain() {
   mesh.receiveShadow = true;
   scene.add(mesh);
 
-  // мелкие камешки
-  const rockGeo = new THREE.SphereGeometry(0.32, 16, 12);
+  // камешки
+  const rockGeo = new THREE.SphereGeometry(0.26, 14, 10);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x8b857c, roughness: 0.92 });
-  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 420);
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 380);
   const dummy = new THREE.Object3D();
   const rr = mulberry32(555);
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 380; i++) {
     const a = rr() * Math.PI * 2;
-    const d = 5 + Math.sqrt(rr()) * 100;
+    const d = 4 + Math.sqrt(rr()) * 64;
     const x = Math.cos(a) * d;
     const z = Math.sin(a) * d;
-    dummy.position.set(x, heightAt(x, z) + 0.04, z);
+    dummy.position.set(x, heightAt(x, z) + 0.03, z);
     dummy.rotation.set(rr() * 3, rr() * 3, rr() * 3);
-    dummy.scale.set(0.5 + rr() * 1.9, 0.4 + rr() * 1.3, 0.5 + rr() * 1.9);
+    dummy.scale.set(0.5 + rr() * 1.7, 0.4 + rr() * 1.2, 0.5 + rr() * 1.7);
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
   }
@@ -507,7 +482,7 @@ function makeMountainGeometry(height, radius, rand) {
     profile.push(new THREE.Vector2(Math.max(0.02, r), t * height));
   }
 
-  const geo = new THREE.LatheGeometry(profile, 32);
+  const geo = new THREE.LatheGeometry(profile, 30);
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
   const sa = rand() * 12;
@@ -517,10 +492,10 @@ function makeMountainGeometry(height, radius, rand) {
     v.fromBufferAttribute(pos, i);
     const hf = clamp(v.y / height, 0, 1);
     const ridge =
-      Math.sin(v.x * 0.22 + sa) * Math.cos(v.z * 0.19 + sb) * 0.16 +
-      Math.sin(v.x * 0.07 + v.z * 0.09 + sa) * 0.12;
+      Math.sin(v.x * 0.3 + sa) * Math.cos(v.z * 0.26 + sb) * 0.15 +
+      Math.sin(v.x * 0.1 + v.z * 0.13 + sa) * 0.11;
     const k = 1 + ridge * (1 - hf * 0.5);
-    pos.setXYZ(i, v.x * k, v.y + Math.sin(v.x * 0.18 + sb) * (1 - hf) * 1.2, v.z * k);
+    pos.setXYZ(i, v.x * k, v.y + Math.sin(v.x * 0.24 + sb) * (1 - hf) * 0.9, v.z * k);
   }
   geo.computeVertexNormals();
   return geo;
@@ -529,182 +504,192 @@ function makeMountainGeometry(height, radius, rand) {
 function buildMountains() {
   const rand = mulberry32(818);
 
-  // дальняя подложка, чтобы за краем карты не было пустоты
   const farGround = new THREE.Mesh(
-    new THREE.CircleGeometry(560, 64),
+    new THREE.CircleGeometry(420, 64),
     new THREE.MeshStandardMaterial({ color: 0x333a4d, roughness: 1, metalness: 0 })
   );
   farGround.rotation.x = -Math.PI / 2;
-  farGround.position.y = -7;
+  farGround.position.y = -6;
   scene.add(farGround);
 
-  const nearMat = new THREE.MeshStandardMaterial({
-    color: 0x464f66,
-    roughness: 0.95,
-    metalness: 0.06,
-  });
-  const farMat = new THREE.MeshStandardMaterial({
-    color: 0x39415a,
-    roughness: 0.98,
-    metalness: 0.03,
-  });
+  const nearMat = new THREE.MeshStandardMaterial({ color: 0x464f66, roughness: 0.95, metalness: 0.06 });
+  const farMat = new THREE.MeshStandardMaterial({ color: 0x39415a, roughness: 0.98, metalness: 0.03 });
 
-  // горные гряды из округлых вершин
-  const clusters = 13;
+  const clusters = 12;
   for (let c = 0; c < clusters; c++) {
     const baseAngle = (c / clusters) * Math.PI * 2 + rand() * 0.22;
-    const baseDist = 118 + rand() * 34;
+    const baseDist = 78 + rand() * 22;
     const peaks = 3 + Math.floor(rand() * 3);
 
     for (let p = 0; p < peaks; p++) {
       const angle = baseAngle + (rand() - 0.5) * 0.3;
-      const dist = baseDist + (rand() - 0.5) * 26;
-      const height = 15 + rand() * 30;
-      const radius = 13 + rand() * 20;
-      const geo = makeMountainGeometry(height, radius, rand);
-      const mesh = new THREE.Mesh(geo, dist < 132 ? nearMat : farMat);
-      mesh.position.set(Math.cos(angle) * dist, -5, Math.sin(angle) * dist);
+      const dist = baseDist + (rand() - 0.5) * 18;
+      const height = 12 + rand() * 24;
+      const radius = 10 + rand() * 15;
+      const mesh = new THREE.Mesh(makeMountainGeometry(height, radius, rand), dist < 88 ? nearMat : farMat);
+      mesh.position.set(Math.cos(angle) * dist, -4.5, Math.sin(angle) * dist);
       mesh.rotation.y = rand() * Math.PI * 2;
       scene.add(mesh);
     }
   }
 }
 
-/* ---------------- пыль ---------------- */
-function makeDustGeometry(radius, rand) {
-  const steps = 5;
-  const segments = 26;
-  const positions = [0, 0, 0];
-  const irregular = [];
-  for (let s = 0; s < segments; s++) irregular.push(0.78 + rand() * 0.42);
+/* ---------------- ГРЯЗЬ ПО ВСЕЙ ПОВЕРХНОСТИ ---------------- */
+const dirt = new Float32Array(DIRT_RES * DIRT_RES).fill(1);
+const DIRT_TOTAL = dirt.length;
+let dirtRemaining = DIRT_TOTAL;
+let dirtBaseCanvas = null;
+let dirtCanvas = null;
+let dirtCtx = null;
+let maskCanvas = null;
+let maskCtx = null;
+let maskImage = null;
+let dirtTexture = null;
+let dirtMesh = null;
+let dirtDirty = true;
+let dirtUploadTimer = 0;
 
-  for (let ring = 1; ring <= steps; ring++) {
-    const rr = (radius * ring) / steps;
-    for (let s = 0; s < segments; s++) {
-      const a = (s / segments) * Math.PI * 2;
-      const wobble = ring === steps ? irregular[s] : 1;
-      positions.push(Math.cos(a) * rr * wobble, 0, Math.sin(a) * rr * wobble);
+function buildDirt() {
+  dirtBaseCanvas = document.createElement('canvas');
+  dirtBaseCanvas.width = dirtBaseCanvas.height = DIRT_TEX;
+  const bctx = dirtBaseCanvas.getContext('2d');
+
+  bctx.fillStyle = '#6a5b43';
+  bctx.fillRect(0, 0, DIRT_TEX, DIRT_TEX);
+
+  const rand = mulberry32(2024);
+  for (let i = 0; i < 1100; i++) {
+    const x = rand() * DIRT_TEX;
+    const y = rand() * DIRT_TEX;
+    const r = 6 + rand() * 44;
+    const g = bctx.createRadialGradient(x, y, 0, x, y, r);
+    if (rand() > 0.5) {
+      g.addColorStop(0, 'rgba(72,60,44,0.45)');
+      g.addColorStop(1, 'rgba(72,60,44,0)');
+    } else {
+      g.addColorStop(0, 'rgba(146,128,98,0.4)');
+      g.addColorStop(1, 'rgba(146,128,98,0)');
     }
+    bctx.fillStyle = g;
+    bctx.beginPath();
+    bctx.arc(x, y, r, 0, Math.PI * 2);
+    bctx.fill();
   }
 
-  const indices = [];
-  for (let s = 0; s < segments; s++) indices.push(0, 1 + s, 1 + ((s + 1) % segments));
-  for (let ring = 1; ring < steps; ring++) {
-    const a0 = 1 + (ring - 1) * segments;
-    const b0 = 1 + ring * segments;
-    for (let s = 0; s < segments; s++) {
-      const s1 = (s + 1) % segments;
-      indices.push(a0 + s, b0 + s, b0 + s1);
-      indices.push(a0 + s, b0 + s1, a0 + s1);
-    }
+  for (let i = 0; i < 3000; i++) {
+    const x = rand() * DIRT_TEX;
+    const y = rand() * DIRT_TEX;
+    const s = 1 + rand() * 2.6;
+    bctx.fillStyle = rand() > 0.5 ? 'rgba(52,43,31,0.55)' : 'rgba(166,148,116,0.45)';
+    bctx.fillRect(x, y, s, s);
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+  dirtCanvas = document.createElement('canvas');
+  dirtCanvas.width = dirtCanvas.height = DIRT_TEX;
+  dirtCtx = dirtCanvas.getContext('2d');
+
+  maskCanvas = document.createElement('canvas');
+  maskCanvas.width = maskCanvas.height = DIRT_RES;
+  maskCtx = maskCanvas.getContext('2d');
+  maskImage = maskCtx.createImageData(DIRT_RES, DIRT_RES);
+
+  dirtTexture = new THREE.CanvasTexture(dirtCanvas);
+  dirtTexture.colorSpace = THREE.SRGBColorSpace;
+  dirtTexture.anisotropy = 4;
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: dirtTexture,
+    transparent: true,
+    roughness: 1,
+    metalness: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  dirtMesh = new THREE.Mesh(terrainGeo, mat);
+  dirtMesh.position.y = 0.035;
+  dirtMesh.receiveShadow = true;
+  dirtMesh.renderOrder = 1;
+  scene.add(dirtMesh);
+
+  updateDirtTexture();
 }
 
-const dustPatches = [];
-
-function buildDust() {
-  const rand = mulberry32(20260101);
-  const count = 26;
-
-  for (let i = 0; i < count; i++) {
-    const angle = rand() * Math.PI * 2;
-    const dist = 9 + Math.sqrt(rand()) * 84;
-    const x = Math.cos(angle) * dist;
-    const z = Math.sin(angle) * dist;
-    const radius = 1.9 + rand() * 1.9;
-    const amount = 6 + Math.round(rand() * 8);
-
-    const group = new THREE.Group();
-    const baseY = heightAt(x, z);
-
-    // основной слой пыли
-    const geo = makeDustGeometry(radius, rand);
-    const p = geo.attributes.position;
-    for (let v = 0; v < p.count; v++) {
-      p.setY(v, heightAt(x + p.getX(v), z + p.getZ(v)) - baseY + 0.08);
-    }
-    geo.computeVertexNormals();
-
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x6d5c46,
-      roughness: 1,
-      metalness: 0,
-      transparent: true,
-      opacity: 0.96,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      emissive: 0x120d07,
-      emissiveIntensity: 0.4,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = 1;
-    group.add(mesh);
-
-    // второй, более светлый слой — объём
-    const geo2 = makeDustGeometry(radius * 0.62, rand);
-    const p2 = geo2.attributes.position;
-    for (let v = 0; v < p2.count; v++) {
-      p2.setY(v, heightAt(x + p2.getX(v), z + p2.getZ(v)) - baseY + 0.12);
-    }
-    geo2.computeVertexNormals();
-    const mat2 = new THREE.MeshStandardMaterial({
-      color: 0x8a7359,
-      roughness: 1,
-      metalness: 0,
-      transparent: true,
-      opacity: 0.75,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-    });
-    const mesh2 = new THREE.Mesh(geo2, mat2);
-    mesh2.renderOrder = 2;
-    group.add(mesh2);
-
-    // камешки в пыли
-    const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x7b6a52, roughness: 0.95 });
-    const pebbleCount = 4 + Math.floor(rand() * 4);
-    for (let k = 0; k < pebbleCount; k++) {
-      const pa = rand() * Math.PI * 2;
-      const pr = rand() * radius * 0.8;
-      const px = Math.cos(pa) * pr;
-      const pz = Math.sin(pa) * pr;
-      const peb = new THREE.Mesh(new THREE.SphereGeometry(0.1 + rand() * 0.16, 14, 10), pebbleMat);
-      peb.position.set(px, heightAt(x + px, z + pz) - baseY + 0.12, pz);
-      peb.rotation.set(rand() * 3, rand() * 3, rand() * 3);
-      group.add(peb);
-    }
-
-    group.position.set(x, baseY, z);
-    scene.add(group);
-
-    dustPatches.push({
-      id: i,
-      group,
-      material: mat,
-      material2: mat2,
-      amount,
-      max: amount,
-      radius,
-      alive: true,
-      x,
-      z,
-    });
+function updateDirtTexture() {
+  const data = maskImage.data;
+  for (let i = 0; i < DIRT_TOTAL; i++) {
+    data[i * 4 + 3] = dirt[i] * 255;
   }
+  maskCtx.putImageData(maskImage, 0, 0);
+
+  dirtCtx.clearRect(0, 0, DIRT_TEX, DIRT_TEX);
+  dirtCtx.globalCompositeOperation = 'source-over';
+  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
+  dirtCtx.globalCompositeOperation = 'destination-in';
+  dirtCtx.imageSmoothingEnabled = true;
+  dirtCtx.drawImage(maskCanvas, 0, 0, DIRT_TEX, DIRT_TEX);
+  dirtCtx.globalCompositeOperation = 'source-over';
+
+  dirtTexture.needsUpdate = true;
+  dirtDirty = false;
+}
+
+/* Очистка круга вокруг точки. Возвращает, сколько грязи убрано (в ячейках) */
+function cleanGround(px, pz, dt, maxUnits) {
+  const radius = toolRadius();
+  const radiusCells = radius / CELL_SIZE;
+  const spread = Math.ceil(radiusCells);
+  const cx = Math.floor((px + HALF) / CELL_SIZE);
+  const cz = Math.floor((pz + HALF) / CELL_SIZE);
+  const idxs = [];
+
+  for (let iz = cz - spread; iz <= cz + spread; iz++) {
+    if (iz < 0 || iz >= DIRT_RES) continue;
+    for (let ix = cx - spread; ix <= cx + spread; ix++) {
+      if (ix < 0 || ix >= DIRT_RES) continue;
+      const dx = (ix + 0.5) * CELL_SIZE - HALF - px;
+      const dz = (iz + 0.5) * CELL_SIZE - HALF - pz;
+      if (dx * dx + dz * dz > radius * radius) continue;
+      const i = iz * DIRT_RES + ix;
+      if (dirt[i] > 0.002) idxs.push(i);
+    }
+  }
+  if (!idxs.length) return 0;
+
+  // сколько ячеек можем убрать за этот кадр (и сколько влезет в рюкзак)
+  let power = toolPower() * dt;
+  if (typeof maxUnits === 'number') power = Math.min(power, maxUnits);
+  if (power <= 0) return 0;
+
+  const per = power / idxs.length;
+  let removed = 0;
+  for (const i of idxs) {
+    const take = Math.min(dirt[i], per);
+    if (take <= 0) continue;
+    dirt[i] -= take;
+    removed += take;
+    if (dirt[i] <= 0.002) dirt[i] = 0;
+  }
+
+  if (removed > 0) {
+    dirtRemaining -= removed;
+    dirtDirty = true;
+  }
+  return removed;
+}
+
+function cleanedArea() {
+  return (DIRT_TOTAL - dirtRemaining) * CELL_AREA;
+}
+
+function cleanedPercent() {
+  return clamp((1 - dirtRemaining / DIRT_TOTAL) * 100, 0, 100);
 }
 
 /* ---------------- металлолом ---------------- */
 const garbageItems = [];
-
 const GARBAGE_TYPES = [
   { type: 'rock', value: 6 },
   { type: 'barrel', value: 9 },
@@ -742,7 +727,7 @@ function makeGarbageMesh(type) {
 
   if (type === 'rock') {
     const rock = new THREE.Mesh(
-      deformedRockGeometry(0.55),
+      deformedRockGeometry(0.5),
       new THREE.MeshStandardMaterial({ color: 0x6d6a64, roughness: 0.9, metalness: 0.12 })
     );
     rock.castShadow = true;
@@ -750,37 +735,34 @@ function makeGarbageMesh(type) {
     group.add(rock);
   } else if (type === 'barrel') {
     const paint = metalMat(0xc0502f, 0.38, 0.55);
-
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.95, 36, 1), paint);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.9, 32), paint);
     body.castShadow = true;
-    body.receiveShadow = true;
     group.add(body);
 
-    const domeGeo = new THREE.SphereGeometry(0.35, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
-    const dome = new THREE.Mesh(domeGeo, paint);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+      paint
+    );
     dome.scale.y = 0.55;
-    dome.position.y = 0.475;
+    dome.position.y = 0.45;
     group.add(dome);
 
     const ringMat = metalMat(0xdfe3e8, 0.26, 0.92);
-    for (const y of [-0.3, 0, 0.3]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.357, 0.032, 12, 36), ringMat);
+    for (const y of [-0.28, 0, 0.28]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.327, 0.03, 12, 32), ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = y;
       group.add(ring);
     }
 
     const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.353, 0.353, 0.1, 36),
+      new THREE.CylinderGeometry(0.323, 0.323, 0.1, 32),
       new THREE.MeshStandardMaterial({ color: 0x3a2a10, emissive: 0xffb545, emissiveIntensity: 0.45, roughness: 0.5 })
     );
-    stripe.position.y = 0.15;
+    stripe.position.y = 0.14;
     group.add(stripe);
   } else if (type === 'panel') {
-    const frame = new THREE.Mesh(
-      new RoundedBoxGeometry(1.18, 0.09, 0.78, 3, 0.04),
-      metalMat(0xb9c2cc, 0.3, 0.9)
-    );
+    const frame = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.08, 0.72, 3, 0.035), metalMat(0xb9c2cc, 0.3, 0.9));
     frame.castShadow = true;
     group.add(frame);
 
@@ -793,58 +775,58 @@ function makeGarbageMesh(type) {
     });
     for (let cx = -1; cx <= 1; cx++) {
       for (let cz = -1; cz <= 1; cz += 2) {
-        const cell = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.05, 0.3, 2, 0.02), cellMat);
-        cell.position.set(cx * 0.36, 0.05, cz * 0.19);
+        const cell = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.05, 0.28, 2, 0.018), cellMat);
+        cell.position.set(cx * 0.33, 0.05, cz * 0.17);
         group.add(cell);
       }
     }
     group.rotation.z = 0.14;
   } else if (type === 'canister') {
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 0.52, 14, 32), metalMat(0x2f8f6f, 0.42, 0.5));
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.23, 0.48, 14, 30), metalMat(0x2f8f6f, 0.42, 0.5));
     body.castShadow = true;
     group.add(body);
 
     const capMat = metalMat(0xd8d2c4, 0.26, 0.9);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 0.12, 24), capMat);
-    neck.position.y = 0.5;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.11, 22), capMat);
+    neck.position.y = 0.47;
     group.add(neck);
 
-    const valve = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), capMat);
-    valve.position.y = 0.57;
+    const valve = new THREE.Mesh(new THREE.SphereGeometry(0.08, 18, 12), capMat);
+    valve.position.y = 0.53;
     group.add(valve);
 
     const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.256, 0.256, 0.12, 32),
+      new THREE.CylinderGeometry(0.236, 0.236, 0.11, 28),
       new THREE.MeshStandardMaterial({ color: 0x0f3a2c, emissive: 0x4dffc4, emissiveIntensity: 0.45, roughness: 0.45 })
     );
     group.add(band);
   } else if (type === 'crate') {
-    const box = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.72, 0.9, 5, 0.1), metalMat(0x6a6f7a, 0.62, 0.45));
+    const box = new THREE.Mesh(new RoundedBoxGeometry(0.82, 0.66, 0.82, 5, 0.09), metalMat(0x6a6f7a, 0.62, 0.45));
     box.castShadow = true;
     box.receiveShadow = true;
     group.add(box);
 
     const beamMat = metalMat(0x9aa4b2, 0.34, 0.85);
-    for (const x of [-0.44, 0.44]) {
-      for (const z of [-0.44, 0.44]) {
-        const beam = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.76, 0.09, 2, 0.03), beamMat);
+    for (const x of [-0.4, 0.4]) {
+      for (const z of [-0.4, 0.4]) {
+        const beam = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.7, 0.08, 2, 0.028), beamMat);
         beam.position.set(x, 0, z);
         group.add(beam);
       }
     }
 
     const plate = new THREE.Mesh(
-      new RoundedBoxGeometry(0.42, 0.16, 0.05, 2, 0.02),
+      new RoundedBoxGeometry(0.38, 0.14, 0.05, 2, 0.02),
       new THREE.MeshStandardMaterial({ color: 0x2a1608, emissive: 0xffc95c, emissiveIntensity: 0.5, roughness: 0.5 })
     );
-    plate.position.set(0, 0.1, 0.46);
+    plate.position.set(0, 0.09, 0.42);
     group.add(plate);
   } else {
-    const pipe = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.15, 18, 40), metalMat(0x8a8f98, 0.28, 0.92));
+    const pipe = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.14, 18, 36), metalMat(0x8a8f98, 0.28, 0.92));
     pipe.castShadow = true;
     group.add(pipe);
 
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.2, 14, 40), metalMat(0x3f7f9e, 0.45, 0.65));
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.19, 14, 36), metalMat(0x3f7f9e, 0.45, 0.65));
     collar.scale.set(1, 1, 0.4);
     collar.position.z = 0.03;
     group.add(collar);
@@ -859,37 +841,35 @@ function makeGarbageMesh(type) {
 function buildGarbage() {
   const rand = mulberry32(31337);
   const count = 20;
-  const junkMat = new THREE.MeshStandardMaterial({ color: 0x7d838d, roughness: 0.5, metalness: 0.8 });
+  const junkMat = metalMat(0x7d838d, 0.5, 0.8);
 
   for (let i = 0; i < count; i++) {
     const spec = GARBAGE_TYPES[i % GARBAGE_TYPES.length];
     const angle = rand() * Math.PI * 2;
-    const dist = 10 + Math.sqrt(rand()) * 86;
+    const dist = 9 + Math.sqrt(rand()) * 52;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
 
     const group = new THREE.Group();
-    const mesh = makeGarbageMesh(spec.type);
-    group.add(mesh);
+    group.add(makeGarbageMesh(spec.type));
 
-    // мелкие обломки вокруг — «свалка»
     const bits = 3 + Math.floor(rand() * 4);
     for (let k = 0; k < bits; k++) {
       const ba = rand() * Math.PI * 2;
-      const br = 0.7 + rand() * 1.2;
+      const br = 0.6 + rand() * 1.0;
       const bit = new THREE.Mesh(
         rand() > 0.5
-          ? new THREE.BoxGeometry(0.12 + rand() * 0.22, 0.05 + rand() * 0.1, 0.12 + rand() * 0.2)
-          : new THREE.CylinderGeometry(0.05 + rand() * 0.06, 0.06 + rand() * 0.06, 0.2 + rand() * 0.3, 6),
+          ? new THREE.BoxGeometry(0.11 + rand() * 0.2, 0.05 + rand() * 0.1, 0.11 + rand() * 0.18)
+          : new THREE.CylinderGeometry(0.05 + rand() * 0.05, 0.06 + rand() * 0.05, 0.18 + rand() * 0.26, 6),
         junkMat
       );
-      bit.position.set(Math.cos(ba) * br, 0.06 + rand() * 0.08, Math.sin(ba) * br);
+      bit.position.set(Math.cos(ba) * br, 0.05 + rand() * 0.07, Math.sin(ba) * br);
       bit.rotation.set(rand() * 3, rand() * 3, rand() * 3);
       bit.castShadow = true;
       group.add(bit);
     }
 
-    const y = heightAt(x, z) + 0.5;
+    const y = heightAt(x, z) + 0.45;
     group.position.set(x, y, z);
     group.rotation.y = rand() * Math.PI * 2;
     scene.add(group);
@@ -901,7 +881,6 @@ function buildGarbage() {
       type: spec.type,
       alive: true,
       progress: 0,
-      lift: 0,
       baseY: y,
       x,
       z,
@@ -919,18 +898,20 @@ function buildDepot() {
   depotGroup = new THREE.Group();
   depotGroup.position.set(DEPOT_POS.x, heightAt(DEPOT_POS.x, DEPOT_POS.z), DEPOT_POS.z);
 
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x2b3140, roughness: 0.62, metalness: 0.55 });
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.82, 0.36, 64, 1), padMat);
-  pad.position.y = 0.18;
+  const pad = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.4, 3.62, 0.34, 64),
+    new THREE.MeshStandardMaterial({ color: 0x2b3140, roughness: 0.62, metalness: 0.55 })
+  );
+  pad.position.y = 0.17;
   pad.receiveShadow = true;
   pad.castShadow = true;
   depotGroup.add(pad);
 
   const padTop = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.18, 3.18, 0.08, 64),
+    new THREE.CylinderGeometry(3.0, 3.0, 0.08, 64),
     new THREE.MeshStandardMaterial({ color: 0x1c2333, roughness: 0.45, metalness: 0.7 })
   );
-  padTop.position.y = 0.38;
+  padTop.position.y = 0.36;
   depotGroup.add(padTop);
 
   const ringMat = new THREE.MeshStandardMaterial({
@@ -942,22 +923,21 @@ function buildDepot() {
   });
   glowMats.push(ringMat);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.075, 14, 96), ringMat);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.12, 0.07, 14, 90), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.42;
+  ring.position.y = 0.4;
   depotGroup.add(ring);
 
-  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.04, 12, 72), ringMat);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.04, 12, 72), ringMat);
   ring2.rotation.x = -Math.PI / 2;
-  ring2.position.y = 0.42;
+  ring2.position.y = 0.4;
   depotGroup.add(ring2);
 
-  // контейнер со скруглёнными рёбрами
   const container = new THREE.Mesh(
-    new RoundedBoxGeometry(2.1, 1.8, 2.1, 5, 0.16),
+    new RoundedBoxGeometry(1.95, 1.7, 1.95, 5, 0.16),
     new THREE.MeshStandardMaterial({ color: 0x3c4557, roughness: 0.48, metalness: 0.68 })
   );
-  container.position.y = 1.26;
+  container.position.y = 1.2;
   container.castShadow = true;
   container.receiveShadow = true;
   depotGroup.add(container);
@@ -970,19 +950,18 @@ function buildDepot() {
   });
   glowMats.push(stripeMat);
 
-  const stripe = new THREE.Mesh(new RoundedBoxGeometry(2.16, 0.12, 2.16, 3, 0.05), stripeMat);
-  stripe.position.y = 1.72;
+  const stripe = new THREE.Mesh(new RoundedBoxGeometry(2.0, 0.11, 2.0, 3, 0.05), stripeMat);
+  stripe.position.y = 1.63;
   depotGroup.add(stripe);
 
   const lid = new THREE.Mesh(
-    new RoundedBoxGeometry(2.32, 0.22, 2.32, 4, 0.09),
+    new RoundedBoxGeometry(2.16, 0.2, 2.16, 4, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x4f5a6d, roughness: 0.4, metalness: 0.78 })
   );
-  lid.position.y = 2.26;
+  lid.position.y = 2.1;
   lid.castShadow = true;
   depotGroup.add(lid);
 
-  // угловые огни
   const lightMat = new THREE.MeshStandardMaterial({
     color: 0x0b3a44,
     emissive: 0x7ff0ff,
@@ -990,21 +969,21 @@ function buildDepot() {
     roughness: 0.4,
   });
   glowMats.push(lightMat);
-  for (const sx of [-1.1, 1.1]) {
-    for (const sz of [-1.1, 1.1]) {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), lightMat);
-      bulb.position.set(sx, 2.44, sz);
+  for (const sx of [-1.0, 1.0]) {
+    for (const sz of [-1.0, 1.0]) {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), lightMat);
+      bulb.position.set(sx, 2.26, sz);
       depotGroup.add(bulb);
     }
   }
 
-  hologramRing = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.028, 12, 64), ringMat);
-  hologramRing.position.y = 3.7;
+  hologramRing = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.026, 12, 64), ringMat);
+  hologramRing.position.y = 3.5;
   hologramRing.rotation.x = Math.PI / 2;
   depotGroup.add(hologramRing);
 
   hologram = new THREE.Mesh(
-    new THREE.ConeGeometry(0.42, 0.78, 24),
+    new THREE.ConeGeometry(0.4, 0.74, 24),
     new THREE.MeshStandardMaterial({
       color: 0x0d3940,
       emissive: 0x7ff0ff,
@@ -1014,11 +993,11 @@ function buildDepot() {
       opacity: 0.92,
     })
   );
-  hologram.position.y = 4.1;
+  hologram.position.y = 3.9;
   depotGroup.add(hologram);
 
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.0, 1.7, 22, 32, 1, true),
+    new THREE.CylinderGeometry(0.9, 1.5, 20, 32, 1, true),
     new THREE.MeshBasicMaterial({
       color: 0x4fe3f5,
       transparent: true,
@@ -1029,101 +1008,218 @@ function buildDepot() {
       fog: false,
     })
   );
-  beam.position.y = 11.5;
+  beam.position.y = 10.5;
   depotGroup.add(beam);
 
-  const lamp = new THREE.PointLight(0x7ff0ff, 10, 24, 2);
-  lamp.position.y = 3;
+  const lamp = new THREE.PointLight(0x7ff0ff, 10, 22, 2);
+  lamp.position.y = 2.8;
   depotGroup.add(lamp);
 
   scene.add(depotGroup);
 }
 
-/* ---------------- инструмент в руках ---------------- */
-let toolGroup;
+/* ---------------- инструменты ---------------- */
+let toolGroup = null;
+let toolModel = null;
 let toolKick = 0;
 let toolRings = [];
+let brushRing = null;
+let brushDisc = null;
+
+const PT = {
+  metal: () => new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.3, metalness: 0.88 }),
+  dark: () => new THREE.MeshStandardMaterial({ color: 0x2a3040, roughness: 0.55, metalness: 0.5 }),
+  accent: () =>
+    new THREE.MeshStandardMaterial({
+      color: 0x12494f,
+      emissive: 0x2fd0e0,
+      emissiveIntensity: 0.55,
+      roughness: 0.4,
+      metalness: 0.2,
+    }),
+};
+
+function makeBrushModel() {
+  const g = new THREE.Group();
+  const dark = PT.dark();
+  const metal = PT.metal();
+
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.055, 0.42, 3, 0.024), dark);
+  handle.rotation.x = 0.35;
+  handle.position.set(0, 0.02, 0.1);
+  g.add(handle);
+
+  const head = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.07, 0.24, 4, 0.03), metal);
+  head.position.set(0, -0.05, -0.16);
+  head.rotation.x = 0.12;
+  head.castShadow = true;
+  g.add(head);
+
+  const bristleMat = new THREE.MeshStandardMaterial({ color: 0x3d4a55, roughness: 0.95 });
+  for (let ix = -1.5; ix <= 1.5; ix++) {
+    for (let iz = -1.5; iz <= 1.5; iz++) {
+      const bristle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.008, 0.09, 6), bristleMat);
+      bristle.position.set(ix * 0.055, -0.115, -0.16 + iz * 0.065);
+      g.add(bristle);
+    }
+  }
+
+  const strip = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.015, 0.02, 2, 0.007), PT.accent());
+  strip.position.set(0, -0.015, -0.055);
+  g.add(strip);
+
+  return g;
+}
+
+function makeVacuumModel() {
+  const g = new THREE.Group();
+  const metal = PT.metal();
+  const dark = PT.dark();
+  const accent = PT.accent();
+
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.32, 12, 28), metal);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+
+  const bellProfile = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12;
+    bellProfile.push(new THREE.Vector2(0.1 + Math.pow(t, 1.9) * 0.058, t * 0.19));
+  }
+  const bell = new THREE.Mesh(new THREE.LatheGeometry(bellProfile, 36), metal);
+  bell.rotation.x = -Math.PI / 2;
+  bell.position.z = -0.22;
+  g.add(bell);
+
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.02, 14, 40), metal);
+  lip.position.z = -0.41;
+  g.add(lip);
+
+  for (let i = 0; i < 3; i++) {
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.103 + i * 0.004, 0.011, 10, 30), accent);
+    r.position.z = -0.12 + i * 0.075;
+    toolRings.push(r);
+    g.add(r);
+  }
+
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.21, 0.1, 4, 0.032), dark);
+  handle.position.set(0, -0.16, 0.1);
+  handle.rotation.x = 0.2;
+  g.add(handle);
+
+  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.13, 10, 24), dark);
+  tank.position.set(0.125, -0.02, 0.11);
+  tank.rotation.x = Math.PI / 2;
+  g.add(tank);
+
+  return g;
+}
+
+function makePlasmaModel() {
+  const g = new THREE.Group();
+  const metal = PT.metal();
+  const dark = PT.dark();
+  const accent = PT.accent();
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.46, 24), metal);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+
+  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.028, 12, 36), accent);
+  coil.position.z = -0.06;
+  toolRings.push(coil);
+  g.add(coil);
+
+  const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.022, 12, 36), accent);
+  coil2.position.z = 0.09;
+  toolRings.push(coil2);
+  g.add(coil2);
+
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 20, 16),
+    new THREE.MeshStandardMaterial({
+      color: 0x0d3a44,
+      emissive: 0x66f0ff,
+      emissiveIntensity: 0.8,
+      roughness: 0.3,
+    })
+  );
+  core.position.z = -0.24;
+  g.add(core);
+
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const prong = new THREE.Mesh(new RoundedBoxGeometry(0.028, 0.028, 0.2, 2, 0.012), metal);
+    prong.position.set(Math.cos(a) * 0.115, Math.sin(a) * 0.115, -0.28);
+    prong.rotation.z = a;
+    g.add(prong);
+  }
+
+  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.075, 0.075, 0.18, 4, 0.03), dark);
+  grip.position.set(0, -0.11, 0.13);
+  g.add(grip);
+
+  return g;
+}
 
 function buildTool() {
   toolGroup = new THREE.Group();
   toolGroup.position.set(0.38, -0.34, -0.62);
-
-  const metal = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.3, metalness: 0.88 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2a3040, roughness: 0.55, metalness: 0.5 });
-  const accent = new THREE.MeshStandardMaterial({
-    color: 0x12494f,
-    emissive: 0x2fd0e0,
-    emissiveIntensity: 0.55,
-    roughness: 0.4,
-    metalness: 0.2,
-  });
-  glowMats.push(accent);
-
-  // корпус — скруглённая капсула
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.34, 12, 32), metal);
-  body.rotation.x = Math.PI / 2;
-  body.castShadow = true;
-  toolGroup.add(body);
-
-  // раструб — округлый «колокол» (тело вращения)
-  const bellProfile = [];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    bellProfile.push(new THREE.Vector2(0.105 + Math.pow(t, 1.9) * 0.062, t * 0.2));
-  }
-  const bell = new THREE.Mesh(new THREE.LatheGeometry(bellProfile, 40), metal);
-  bell.rotation.x = -Math.PI / 2;
-  bell.position.z = -0.24;
-  bell.castShadow = true;
-  toolGroup.add(bell);
-
-  // скруглённая кромка раструба
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.022, 14, 44), metal);
-  lip.position.z = -0.44;
-  toolGroup.add(lip);
-
-  // мягкое свечение в глубине раструба
-  const glowDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.145, 36),
-    new THREE.MeshStandardMaterial({
-      color: 0x0d3b42,
-      emissive: 0x2fd0e0,
-      emissiveIntensity: 0.5,
-      roughness: 0.6,
-      side: THREE.DoubleSide,
-    })
-  );
-  glowDisc.position.z = -0.4;
-  toolGroup.add(glowDisc);
-
-  // декоративные кольца
-  for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(0.108 + i * 0.004, 0.012, 10, 32), accent);
-    r.position.z = -0.14 + i * 0.08;
-    toolRings.push(r);
-    toolGroup.add(r);
-  }
-
-  // рукоять и хват — со скруглёнными рёбрами
-  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.23, 0.11, 4, 0.035), dark);
-  handle.position.set(0, -0.17, 0.1);
-  handle.rotation.x = 0.2;
-  toolGroup.add(handle);
-
-  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.08, 0.2, 4, 0.03), dark);
-  grip.position.set(0, 0.12, 0.14);
-  toolGroup.add(grip);
-
-  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.14, 10, 28), dark);
-  tank.position.set(0.135, -0.02, 0.12);
-  tank.rotation.x = Math.PI / 2;
-  toolGroup.add(tank);
 
   const lamp = new THREE.PointLight(0xbfe9ff, 1.2, 18, 2);
   lamp.position.set(0, 0, -0.45);
   toolGroup.add(lamp);
 
   camera.add(toolGroup);
+  updateToolModel();
+}
+
+function updateToolModel() {
+  if (toolModel) {
+    toolGroup.remove(toolModel);
+  }
+  toolRings = [];
+  const tier = toolTier();
+  toolModel = tier === 0 ? makeBrushModel() : tier === 1 ? makeVacuumModel() : makePlasmaModel();
+  toolGroup.add(toolModel);
+}
+
+function buildBrushIndicator() {
+  brushDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 56),
+    new THREE.MeshBasicMaterial({
+      color: 0x4fe3f5,
+      transparent: true,
+      opacity: 0.09,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    })
+  );
+  brushDisc.rotation.x = -Math.PI / 2;
+
+  brushRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0x4fe3f5,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    })
+  );
+  brushRing.rotation.x = -Math.PI / 2;
+
+  const group = new THREE.Group();
+  group.add(brushDisc);
+  group.add(brushRing);
+  group.visible = false;
+  group.renderOrder = 3;
+  scene.add(group);
+  brushRing.userData.group = group;
 }
 
 /* ---------------- частицы ---------------- */
@@ -1140,15 +1236,17 @@ function buildParticles() {
   particleGeo = new THREE.BufferGeometry();
   particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
-  const mat = new THREE.PointsMaterial({
-    color: 0xe6d9bf,
-    size: 0.15,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-    sizeAttenuation: true,
-  });
-  const points = new THREE.Points(particleGeo, mat);
+  const points = new THREE.Points(
+    particleGeo,
+    new THREE.PointsMaterial({
+      color: 0xc9b795,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      sizeAttenuation: true,
+    })
+  );
   points.frustumCulled = false;
   scene.add(points);
 }
@@ -1158,15 +1256,11 @@ function emitParticle(origin, spread = 0.7, speed = 1.3, up = 1.1) {
   if (!p) return;
   p.alive = true;
   p.life = 0;
-  p.max = 0.5 + Math.random() * 0.55;
+  p.max = 0.45 + Math.random() * 0.5;
   p.pos.copy(origin).add(
-    new THREE.Vector3((Math.random() - 0.5) * spread, Math.random() * 0.35, (Math.random() - 0.5) * spread)
+    new THREE.Vector3((Math.random() - 0.5) * spread, Math.random() * 0.3, (Math.random() - 0.5) * spread)
   );
-  p.vel.set(
-    (Math.random() - 0.5) * speed,
-    up * (0.6 + Math.random()),
-    (Math.random() - 0.5) * speed
-  );
+  p.vel.set((Math.random() - 0.5) * speed, up * (0.6 + Math.random()), (Math.random() - 0.5) * speed);
 }
 
 function updateParticles(dt) {
@@ -1184,9 +1278,9 @@ function updateParticles(dt) {
       arr[i * 3 + 1] = -1000;
       continue;
     }
-    pull.copy(camera.position).sub(p.pos).normalize().multiplyScalar(dt * 2.6);
+    pull.copy(camera.position).sub(p.pos).normalize().multiplyScalar(dt * 2.4);
     p.vel.add(pull);
-    p.vel.y -= dt * 0.55;
+    p.vel.y -= dt * 0.5;
     p.pos.addScaledVector(p.vel, dt);
     arr[i * 3] = p.pos.x;
     arr[i * 3 + 1] = p.pos.y;
@@ -1228,7 +1322,7 @@ function tone(freq, dur, type = 'sine', gain = 0.07, delay = 0) {
 function sfxSuck() {
   if (!actx) return;
   const now = actx.currentTime;
-  if (now - lastSuckSound < 0.085) return;
+  if (now - lastSuckSound < 0.09) return;
   lastSuckSound = now;
 
   if (!suckBuffer) {
@@ -1242,9 +1336,9 @@ function sfxSuck() {
   src.buffer = suckBuffer;
   const filter = actx.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.value = 1400;
+  filter.frequency.value = 1300;
   const g = actx.createGain();
-  g.gain.value = 0.05;
+  g.gain.value = 0.045;
   src.connect(filter).connect(g).connect(actx.destination);
   src.start();
 }
@@ -1260,19 +1354,26 @@ function sfxBuy() {
   tone(1240, 0.2, 'square', 0.04, 0.08);
 }
 
+function sfxUnlock() {
+  tone(660, 0.14, 'triangle', 0.06);
+  tone(880, 0.14, 'triangle', 0.06, 0.1);
+  tone(1100, 0.24, 'triangle', 0.06, 0.2);
+}
+
 function sfxDeny() {
   const now = actx ? actx.currentTime : 0;
-  if (now - lastDenySound < 0.45) return;
-  lastDenySound = now;
+  if (now - denySoundTime < 0.45) return;
+  denySoundTime = now;
   tone(160, 0.18, 'sawtooth', 0.04);
 }
+let denySoundTime = 0;
 
 /* ---------------- игрок ---------------- */
 const player = {
-  pos: new THREE.Vector3(6, 0, 16),
+  pos: new THREE.Vector3(5, 0, 12),
   vel: new THREE.Vector3(),
-  yaw: 0.357,
-  pitch: -0.08,
+  yaw: 0.36,
+  pitch: -0.12,
   onGround: true,
   eyeHeight: 1.72,
 };
@@ -1312,28 +1413,27 @@ function requestLock() {
   }, 700);
 }
 
-/* ---------------- поиск цели ---------------- */
-function findTarget() {
+/* ---------------- цели ---------------- */
+function groundHit(maxDist = 6) {
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const origin = camera.position;
+  const step = 0.1;
+  for (let t = 0.25; t < maxDist; t += step) {
+    const x = origin.x + dir.x * t;
+    const y = origin.y + dir.y * t;
+    const z = origin.z + dir.z * t;
+    const gy = heightAt(x, z);
+    if (y <= gy) return new THREE.Vector3(x, gy, z);
+  }
+  return null;
+}
+
+function findScrapTarget() {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-  const range = upgValue('vacuum');
+  const range = toolRadius() + 1.6;
   const origin = camera.position;
   const v = new THREE.Vector3();
   let best = null;
-
-  for (const p of dustPatches) {
-    if (!p.alive) continue;
-    v.copy(p.group.position).sub(origin);
-    const dist = v.length();
-    if (dist > range + p.radius * 0.85) continue;
-    let ang = 0;
-    if (dist > 2.4) {
-      v.normalize();
-      ang = fwd.angleTo(v);
-      if (ang > 0.85) continue;
-    }
-    const score = dist - p.radius * 0.5 + ang * 6;
-    if (!best || score < best.score) best = { kind: 'dust', ref: p, score };
-  }
 
   for (const g of garbageItems) {
     if (!g.alive) continue;
@@ -1344,42 +1444,50 @@ function findTarget() {
     const ang = fwd.angleTo(v);
     if (ang > 0.5 && dist > 1.9) continue;
     const score = dist + ang * 8;
-    if (!best || score < best.score) best = { kind: 'garbage', ref: g, score };
+    if (!best || score < best.score) best = { ref: g, score };
   }
-
-  return best;
+  return best ? best.ref : null;
 }
 
-/* ---------------- прогресс / сохранение ---------------- */
-function totalUnits() {
-  let sum = 0;
-  for (const p of dustPatches) sum += p.max;
-  for (const g of garbageItems) sum += g.value;
-  return sum;
+/* ---------------- сохранение ---------------- */
+function encodeDirt() {
+  const bytes = new Uint8Array(DIRT_TOTAL);
+  for (let i = 0; i < DIRT_TOTAL; i++) bytes[i] = Math.round(dirt[i] * 255);
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  try {
+    return btoa(s);
+  } catch (_) {
+    return '';
+  }
 }
 
-function remainingUnits() {
-  let sum = 0;
-  for (const p of dustPatches) if (p.alive) sum += p.amount;
-  for (const g of garbageItems) if (g.alive) sum += g.value;
-  return sum;
-}
-
-function progressPercent() {
-  const total = totalUnits();
-  if (total <= 0) return 100;
-  return clamp(100 * (1 - remainingUnits() / total), 0, 100);
+function decodeDirt(str) {
+  try {
+    const bin = atob(str);
+    if (bin.length !== DIRT_TOTAL) return false;
+    for (let i = 0; i < DIRT_TOTAL; i++) dirt[i] = bin.charCodeAt(i) / 255;
+    dirtRemaining = 0;
+    for (let i = 0; i < DIRT_TOTAL; i++) dirtRemaining += dirt[i];
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function save() {
   const data = {
     money: Math.round(state.money),
-    bagDust: Math.round(state.bagDust * 100) / 100,
-    bagGarbage: Math.round(state.bagGarbage * 100) / 100,
-    upgrades: { ...state.upgrades },
-    dust: dustPatches.map((p) => Math.round((p.alive ? p.amount : 0) * 100) / 100),
+    bag: Math.round(state.bag * 100) / 100,
+    toolLevel: state.toolLevel,
+    bagLevel: state.bagLevel,
+    bootsLevel: state.bootsLevel,
+    milestones: state.milestones,
     garbage: garbageItems.map((g) => (g.alive ? 0 : 1)),
-    finished: state.finished,
+    dirt: encodeDirt(),
   };
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -1396,27 +1504,14 @@ function load() {
   if (!data) return false;
 
   state.money = Number(data.money) || 0;
-  state.bagDust = clamp(Number(data.bagDust) || 0, 0, 10000);
-  state.bagGarbage = clamp(Number(data.bagGarbage) || 0, 0, 10000);
-  if (data.upgrades) {
-    for (const u of UPGRADES) {
-      const lvl = Number(data.upgrades[u.id]);
-      if (Number.isFinite(lvl)) state.upgrades[u.id] = clamp(lvl, 0, u.values.length - 1);
-    }
-  }
-  if (Array.isArray(data.dust) && data.dust.length === dustPatches.length) {
-    dustPatches.forEach((p, i) => {
-      const amt = Number(data.dust[i]);
-      if (!Number.isFinite(amt)) return;
-      p.amount = clamp(amt, 0, p.max);
-      if (p.amount <= 0.02) {
-        p.alive = false;
-        p.group.visible = false;
-      } else {
-        applyDustVisual(p);
-      }
-    });
-  }
+  state.bag = clamp(Number(data.bag) || 0, 0, 100000);
+  state.toolLevel = clamp(Number(data.toolLevel) || 0, 0, TOOL.costs.length - 1);
+  state.bagLevel = clamp(Number(data.bagLevel) || 0, 0, BAG.values.length - 1);
+  state.bootsLevel = clamp(Number(data.bootsLevel) || 0, 0, BOOTS.values.length - 1);
+  state.milestones = clamp(Number(data.milestones) || 0, 0, MILESTONES.length);
+
+  if (typeof data.dirt === 'string' && data.dirt) decodeDirt(data.dirt);
+
   if (Array.isArray(data.garbage) && data.garbage.length === garbageItems.length) {
     garbageItems.forEach((g, i) => {
       if (data.garbage[i]) {
@@ -1425,22 +1520,10 @@ function load() {
       }
     });
   }
-  const cap = capacity();
-  if (state.bagDust + state.bagGarbage > cap) {
-    const k = cap / (state.bagDust + state.bagGarbage);
-    state.bagDust *= k;
-    state.bagGarbage *= k;
-  }
-  state.finished = !!data.finished;
-  return true;
-}
 
-function applyDustVisual(p) {
-  const frac = clamp(p.amount / p.max, 0, 1);
-  const s = 0.55 + 0.45 * frac;
-  p.group.scale.set(s, 1, s);
-  p.material.opacity = 0.18 + 0.78 * frac;
-  if (p.material2) p.material2.opacity = 0.1 + 0.7 * frac;
+  if (state.bag > capacity()) state.bag = capacity();
+  updateDirtTexture();
+  return true;
 }
 
 /* ---------------- HUD ---------------- */
@@ -1454,18 +1537,20 @@ function showBanner(text, ms = 2200) {
 }
 
 function updateHUD(dt) {
-  bagFill.style.width = `${clamp((bagTotal() / capacity()) * 100, 0, 100)}%`;
-  bagFill.classList.toggle('full', bagTotal() >= capacity() - 0.5);
-  bagText.textContent = `${Math.ceil(bagTotal())} / ${capacity()}`;
+  const cap = capacity();
+  bagFill.style.width = `${clamp((state.bag / cap) * 100, 0, 100)}%`;
+  bagFill.classList.toggle('full', state.bag >= cap - 0.5);
+  bagText.textContent = `${Math.min(cap, Math.ceil(state.bag))} / ${cap}`;
+  toolNameEl.textContent = `${TOOL.names[toolTier()]} · ур. ${state.toolLevel + 1}`;
 
   hudTimer += dt;
   if (hudTimer < 0.1) return;
   hudTimer = 0;
 
   moneyEl.textContent = `${Math.round(state.money)} ₡`;
-  const pr = progressPercent();
-  progressEl.textContent = `${pr.toFixed(0)}%`;
-  progressFill.style.width = `${pr}%`;
+  const area = cleanedArea();
+  progressEl.textContent = `${Math.round(area)} м²`;
+  progressFill.style.width = `${cleanedPercent()}%`;
 }
 
 function setPrompt(text) {
@@ -1484,9 +1569,10 @@ const mapData = {
   craters: CRATERS,
   depot: DEPOT_POS,
   player: { x: 0, z: 0, yaw: 0 },
-  dust: [],
   garbage: [],
-  range: 52,
+  dirtImage: null,
+  cleanedPercent: 0,
+  range: 42,
 };
 let mapTimer = 0;
 
@@ -1494,8 +1580,9 @@ function collectMapData() {
   mapData.player.x = player.pos.x;
   mapData.player.z = player.pos.z;
   mapData.player.yaw = player.yaw;
-  mapData.dust = dustPatches;
   mapData.garbage = garbageItems;
+  mapData.dirtImage = dirtCanvas;
+  mapData.cleanedPercent = cleanedPercent();
   return mapData;
 }
 
@@ -1505,16 +1592,13 @@ function updateMinimap(dt) {
   mapTimer = 0;
 
   const data = collectMapData();
-  if (running && !hud.classList.contains('hidden')) {
-    drawRadar(minimapCanvas, data);
-  }
+  if (running && !hud.classList.contains('hidden')) drawRadar(minimapCanvas, data);
   if (mapOpen) {
     drawFullMap(bigmapCanvas, data);
     const st = mapStats(data);
     mapStatsEl.innerHTML =
-      `Пыль: <b>${st.dustLeft}/${st.dustTotal}</b> · ` +
-      `Лом: <b>${st.scrapLeft}/${st.scrapTotal}</b> · ` +
-      `Зачистка: <b>${progressPercent().toFixed(0)}%</b>`;
+      `Очищено: <b>${Math.round(cleanedArea())} м²</b> · ` +
+      `Лом: <b>${st.scrapLeft}/${st.scrapTotal}</b>`;
   }
 }
 
@@ -1536,58 +1620,158 @@ function toggleMap(force) {
 }
 
 /* ---------------- магазин ---------------- */
+function pips(count, level) {
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    html += `<span class="pip ${i <= level ? 'on' : ''}"></span>`;
+  }
+  return html;
+}
+
+function shopItemHTML(opts) {
+  const { icon, tier, tierLabel, name, level, maxLevel, desc, next, cost, canBuy, locked, lockText } = opts;
+  const isMax = level >= maxLevel;
+  const button = isMax
+    ? `<button class="buy maxed" disabled>МАКС</button>`
+    : locked
+    ? `<button class="buy locked" disabled><svg class="icon tiny"><use href="#ic-lock"/></svg>${cost} ₡</button>`
+    : `<button class="buy" ${canBuy ? '' : 'disabled'} data-buy="${opts.id}">УЛУЧШИТЬ<br><span>${cost} ₡</span></button>`;
+
+  return `
+    <div class="shop-item ${locked ? 'is-locked' : ''} tier-${tier}">
+      <div class="hex">
+        <div class="hex-in"></div>
+        <svg class="icon shop-icon"><use href="#${icon}"/></svg>
+        <span class="tier-chip">${tierLabel}</span>
+      </div>
+      <div class="shop-body">
+        <div class="shop-row1">
+          <span class="name">${name}</span>
+          <span class="lvl">ур. ${level + 1} / ${maxLevel + 1}</span>
+        </div>
+        <div class="desc">${desc}</div>
+        <div class="levels">${pips(maxLevel + 1, level)}</div>
+        ${next ? `<div class="next-line">${next}</div>` : ''}
+        ${lockText ? `<div class="lock-line"><svg class="icon tiny"><use href="#ic-lock"/></svg>${lockText}</div>` : ''}
+      </div>
+      ${button}
+    </div>`;
+}
+
 function renderShop() {
   shopMoney.textContent = `${Math.round(state.money)} ₡`;
   shopList.innerHTML = '';
 
-  for (const u of UPGRADES) {
-    const level = upgLevel(u.id);
-    const maxLevel = u.values.length - 1;
-    const isMax = level >= maxLevel;
-    const nextCost = isMax ? 0 : u.costs[level + 1];
-    const canBuy = !isMax && state.money >= nextCost;
+  // --- инструмент ---
+  const lvl = state.toolLevel;
+  const maxLvl = TOOL.costs.length - 1;
+  const tier = toolTier(lvl);
+  const isMaxTool = lvl >= maxLvl;
+  const toolCost = isMaxTool ? 0 : TOOL.costs[lvl + 1];
+  const nextTierIndex = !isMaxTool ? toolTier(lvl + 1) : tier;
+  const unlocks = !isMaxTool && nextTierIndex > tier;
+  const nextLine = isMaxTool
+    ? 'Все инструменты прокачаны'
+    : `Радиус ${TOOL.radius[lvl].toFixed(1)} → <b>${TOOL.radius[lvl + 1].toFixed(1)} м</b> · ` +
+      `скорость ${TOOL.power[lvl]} → <b>${TOOL.power[lvl + 1]}</b> ед/с`;
 
-    const item = document.createElement('div');
-    item.className = 'shop-item';
+  shopList.innerHTML += shopItemHTML({
+    id: 'tool',
+    icon: TOOL.icons[tier],
+    tier,
+    tierLabel: `ТИР ${tier + 1}`,
+    name: TOOL.names[tier],
+    level: lvl,
+    maxLevel: maxLvl,
+    desc: 'Инструмент для очистки поверхности',
+    next: nextLine,
+    cost: toolCost,
+    canBuy: state.money >= toolCost,
+    locked: false,
+    lockText: unlocks ? `Прокачайте до ур. ${(tier + 1) * 3 + 1} — откроется «${TOOL.names[tier + 1]}»` : '',
+  });
 
-    const pips = u.values
-      .map((_, i) => `<span class="pip ${i <= level ? 'on' : ''}"></span>`)
-      .join('');
+  // --- рюкзак ---
+  const bl = state.bagLevel;
+  const bMax = BAG.values.length - 1;
+  const bCost = bl >= bMax ? 0 : BAG.costs[bl + 1];
+  shopList.innerHTML += shopItemHTML({
+    id: 'bag',
+    icon: 'ic-bag',
+    tier: 1,
+    tierLabel: 'МОДУЛЬ',
+    name: 'Рюкзак',
+    level: bl,
+    maxLevel: bMax,
+    desc: 'Сколько грязи уносится за один рейс',
+    next: bl >= bMax ? '' : `Вместимость ${BAG.values[bl]} → <b>${BAG.values[bl + 1]}</b>`,
+    cost: bCost,
+    canBuy: state.money >= bCost,
+    locked: false,
+  });
 
-    item.innerHTML = `
-      <svg class="icon shop-icon"><use href="#${u.icon}" /></svg>
-      <div>
-        <div class="name">${u.name} <span style="color:#8fa6b4;font-weight:500">— ур. ${level + 1}</span></div>
-        <div class="desc">${u.desc}. Сейчас: <b style="color:#4fe3f5">${u.format(
-      u.values[level]
-    )}</b>${isMax ? '' : ` → <b style="color:#6ef0c0">${u.format(u.values[level + 1])}</b>`}</div>
-        <div class="levels">${pips}</div>
-      </div>
-      <button class="buy ${isMax ? 'maxed' : ''}" ${isMax ? 'disabled' : canBuy ? '' : 'disabled'} data-id="${u.id}">
-        ${isMax ? 'Максимум' : `Купить · ${nextCost} ₡`}
-      </button>
-    `;
-    shopList.appendChild(item);
-  }
+  // --- ботинки ---
+  const sl = state.bootsLevel;
+  const sMax = BOOTS.values.length - 1;
+  const sCost = sl >= sMax ? 0 : BOOTS.costs[sl + 1];
+  shopList.innerHTML += shopItemHTML({
+    id: 'boots',
+    icon: 'ic-boots',
+    tier: 2,
+    tierLabel: 'МОДУЛЬ',
+    name: 'Лунные ботинки',
+    level: sl,
+    maxLevel: sMax,
+    desc: 'Скорость передвижения',
+    next: sl >= sMax ? '' : `Скорость ${BOOTS.values[sl].toFixed(1)} → <b>${BOOTS.values[sl + 1].toFixed(1)} м/с</b>`,
+    cost: sCost,
+    canBuy: state.money >= sCost,
+    locked: false,
+  });
 
-  shopList.querySelectorAll('button.buy:not(.maxed)').forEach((btn) => {
-    btn.addEventListener('click', () => buyUpgrade(btn.dataset.id));
+  shopList.querySelectorAll('button.buy[data-buy]').forEach((btn) => {
+    btn.addEventListener('click', () => buy(btn.dataset.buy));
   });
 }
 
-function buyUpgrade(id) {
-  const u = upg(id);
-  const level = upgLevel(id);
-  if (level >= u.values.length - 1) return;
-  const cost = u.costs[level + 1];
-  if (state.money < cost) {
-    sfxDeny();
-    return;
+function buy(kind) {
+  if (kind === 'tool') {
+    const lvl = state.toolLevel;
+    if (lvl >= TOOL.costs.length - 1) return;
+    const cost = TOOL.costs[lvl + 1];
+    if (state.money < cost) return sfxDeny();
+    state.money -= cost;
+    const prevTier = toolTier(lvl);
+    state.toolLevel = lvl + 1;
+    const newTier = toolTier();
+    if (newTier !== prevTier) {
+      updateToolModel();
+      sfxUnlock();
+      showBanner(`Новый инструмент: ${TOOL.names[newTier]}`, 3200);
+    } else {
+      sfxBuy();
+      showBanner(`Инструмент → ур. ${state.toolLevel + 1}`);
+    }
+  } else if (kind === 'bag') {
+    const lvl = state.bagLevel;
+    if (lvl >= BAG.values.length - 1) return;
+    const cost = BAG.costs[lvl + 1];
+    if (state.money < cost) return sfxDeny();
+    state.money -= cost;
+    state.bagLevel = lvl + 1;
+    sfxBuy();
+    showBanner(`Рюкзак → ${BAG.values[state.bagLevel]} ед.`);
+  } else if (kind === 'boots') {
+    const lvl = state.bootsLevel;
+    if (lvl >= BOOTS.values.length - 1) return;
+    const cost = BOOTS.costs[lvl + 1];
+    if (state.money < cost) return sfxDeny();
+    state.money -= cost;
+    state.bootsLevel = lvl + 1;
+    sfxBuy();
+    showBanner(`Ботинки → ${BOOTS.values[state.bootsLevel].toFixed(1)} м/с`);
   }
-  state.money -= cost;
-  state.upgrades[id] = level + 1;
-  sfxBuy();
-  showBanner(`${u.name} → ур. ${level + 2}`);
+
   renderShop();
   save();
 }
@@ -1609,41 +1793,38 @@ function toggleShop(force) {
   }
 }
 
-/* ---------------- взаимодействие ---------------- */
+/* ---------------- экономика ---------------- */
 function trySell() {
   const dist = Math.hypot(player.pos.x - DEPOT_POS.x, player.pos.z - DEPOT_POS.z);
   if (dist > DEPOT_RADIUS) return false;
-  const total = bagTotal();
-  if (total < 0.5) return false;
+  if (state.bag < 0.5) return false;
 
-  const earned = Math.round(state.bagDust * PRICE.dust + state.bagGarbage * PRICE.garbage);
-  const units = Math.floor(total);
+  const earned = Math.round(state.bag * PRICE);
   state.money += earned;
-  state.bagDust = 0;
-  state.bagGarbage = 0;
+  state.bag = 0;
   sfxSell();
-  showBanner(`Сдано ${units} ед. → +${earned} ₡`);
+  showBanner(`Сдано → +${earned} ₡`);
   save();
   return true;
 }
 
-function checkZoneComplete() {
-  if (state.finished) return;
-  if (remainingUnits() > 0.6) return;
-  state.finished = true;
-  state.money += ZONE_BONUS;
-  sfxSell();
-  save();
-  if (document.pointerLockElement === canvas) document.exitPointerLock();
-  winText.textContent = `Участок полностью очищен! Награда: +${ZONE_BONUS} ₡. Прокачайте снаряжение в мастерской и продолжайте зачистку.`;
-  winScreen.classList.remove('hidden');
+function checkMilestones() {
+  const area = cleanedArea();
+  while (state.milestones < MILESTONES.length && area >= MILESTONES[state.milestones].area) {
+    const bonus = MILESTONES[state.milestones].bonus;
+    state.milestones += 1;
+    state.money += bonus;
+    sfxSell();
+    showBanner(`Очищено ${MILESTONES[state.milestones - 1].area} м²! Бонус +${bonus} ₡`, 3200);
+    save();
+  }
 }
 
-/* ---------------- обновление игрока ---------------- */
+/* ---------------- игрок ---------------- */
 function updatePlayer(dt) {
   const active = inputActive();
 
-  const speed = upgValue('boots');
+  const speed = BOOTS.values[state.bootsLevel];
   const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const targetSpeed = sprinting ? speed * 1.55 : speed;
 
@@ -1685,13 +1866,13 @@ function updatePlayer(dt) {
   player.pos.y += player.vel.y * dt;
   player.pos.z += player.vel.z * dt;
 
-  const limit = WORLD_SIZE / 2 - 8;
+  const limit = WORLD_SIZE / 2 - 5;
   player.pos.x = clamp(player.pos.x, -limit, limit);
   player.pos.z = clamp(player.pos.z, -limit, limit);
 
   const dCenter = Math.hypot(player.pos.x - DEPOT_POS.x, player.pos.z - DEPOT_POS.z);
-  if (dCenter < 1.85) {
-    const k = 1.85 / Math.max(dCenter, 0.001);
+  if (dCenter < 1.75) {
+    const k = 1.75 / Math.max(dCenter, 0.001);
     player.pos.x *= k;
     player.pos.z *= k;
   }
@@ -1707,14 +1888,9 @@ function updatePlayer(dt) {
   if (player.onGround && planarSpeed > 0.4) {
     bobTime += dt * (sprinting ? 13 : 9);
     stepTimer += dt;
-    if (stepTimer > 0.34) {
+    if (stepTimer > 0.36) {
       stepTimer = 0;
-      emitParticle(
-        new THREE.Vector3(player.pos.x, ground + 0.1, player.pos.z),
-        0.35,
-        0.5,
-        0.55
-      );
+      emitParticle(new THREE.Vector3(player.pos.x, ground + 0.08, player.pos.z), 0.3, 0.45, 0.5);
     }
   }
   const bob = Math.sin(bobTime) * 0.05 * clamp(planarSpeed / speed, 0, 1);
@@ -1727,78 +1903,66 @@ function updatePlayer(dt) {
   toolGroup.position.set(
     0.38 + Math.sin(bobTime * 0.5) * 0.012,
     -0.34 + Math.sin(bobTime) * 0.012,
-    -0.6 + toolKick
+    -0.62 + toolKick
   );
   toolGroup.rotation.z = Math.sin(bobTime * 0.5) * 0.03;
 }
 
 /* ---------------- уборка ---------------- */
+let lastCleanPoint = new THREE.Vector3();
+
 function updateCleaning(dt) {
-  const target = inputActive() && !state.finished ? findTarget() : null;
-  crosshair.classList.toggle('active', !!target);
+  const active = inputActive();
+  const hit = active ? groundHit() : null;
+  const scrap = active ? findScrapTarget() : null;
+
+  // если отпустили ЛКМ, недособранный лом возвращается на место
+  if (!scrap) {
+    for (const g of garbageItems) {
+      if (!g.alive || g.progress <= 0) continue;
+      g.mesh.position.lerp(new THREE.Vector3(g.x, g.baseY, g.z), 1 - Math.exp(-dt * 7));
+      g.mesh.scale.setScalar(Math.max(0.05, 1 - g.progress * 0.9));
+    }
+  }
+
+  const indicator = brushRing.userData.group;
+  if (hit && !scrap) {
+    indicator.visible = true;
+    const r = toolRadius();
+    indicator.position.set(hit.x, hit.y + 0.09, hit.z);
+    indicator.scale.setScalar(r);
+    brushRing.material.opacity = mouseDown ? 0.75 : 0.35;
+  } else {
+    indicator.visible = false;
+  }
+
+  crosshair.classList.toggle('active', !!scrap || (!!hit && mouseDown));
 
   let promptText = '';
   const distToDepot = Math.hypot(player.pos.x - DEPOT_POS.x, player.pos.z - DEPOT_POS.z);
-  const bagFull = bagTotal() >= capacity() - 0.001;
-
-  if (state.finished) {
-    setPrompt('');
-    return;
-  }
+  const bagFull = state.bag >= capacity() - 0.5;
 
   if (distToDepot <= DEPOT_RADIUS) {
-    if (bagTotal() >= 0.5) {
-      promptText = `E — сдать мусор (+${Math.round(
-        state.bagDust * PRICE.dust + state.bagGarbage * PRICE.garbage
-      )} ₡)`;
-    } else {
-      promptText = 'Пункт приёма пуст — найдите пыль и мусор (карта: M)';
-    }
-  } else if (bagFull && target) {
-    promptText = 'Рюкзак полон! Отнесите мусор на базу (голубой луч)';
-  } else if (target) {
-    promptText =
-      target.kind === 'dust'
-        ? 'ЛКМ — убрать пыль'
-        : `ЛКМ — всосать лом (+${target.ref.value} ед.)`;
+    promptText = state.bag >= 0.5 ? `E — сдать (+${Math.round(state.bag * PRICE)} ₡)` : 'Пункт приёма пуст — идите чистить';
+  } else if (scrap) {
+    promptText = `ЛКМ — всосать лом (+${scrap.value} ед.)`;
+  } else if (hit && bagFull) {
+    promptText = 'Рюкзак полон! Отнесите грязь на базу';
+  } else if (hit) {
+    promptText = 'ЛКМ — чистить поверхность';
   }
-
   setPrompt(promptText);
 
-  if (!inputActive() || !target || !mouseDown) return;
+  if (!active || !mouseDown) return;
 
-  if (target.kind === 'dust') {
-    if (bagTotal() >= capacity() - 0.001) {
+  // лом всасываем приоритетно
+  if (scrap) {
+    if (state.bag >= capacity() - 0.001) {
       sfxDeny();
       return;
     }
-    const rate = upgValue('brush');
-    const space = capacity() - bagTotal();
-    const take = Math.min(rate * dt, target.ref.amount, space);
-    if (take <= 0) return;
-
-    target.ref.amount -= take;
-    state.bagDust += take;
-    applyDustVisual(target.ref);
-    toolKick = 0.03;
-    sfxSuck();
-
-    if (Math.random() < 0.6) emitParticle(target.ref.group.position, 0.9, 1.2, 1.3);
-    if (target.ref.amount <= 0.02) {
-      target.ref.alive = false;
-      target.ref.group.visible = false;
-      checkZoneComplete();
-    }
-  } else {
-    const g = target.ref;
-    // блокируем только когда рюкзак реально полон:
-    // иначе он «застревал» на 59 из 60 и ничего не всасывалось
-    if (bagTotal() >= capacity() - 0.001) {
-      sfxDeny();
-      return;
-    }
-    g.progress += dt / 0.7;
-    g.lift = Math.min(1, g.lift + dt * 3);
+    const g = scrap;
+    g.progress += dt / 0.65;
     const holdPoint = new THREE.Vector3(0, 0, -1.15).applyQuaternion(camera.quaternion).add(camera.position);
     g.mesh.position.lerp(holdPoint, 1 - Math.exp(-dt * 9));
     g.mesh.rotation.y += dt * 12;
@@ -1809,10 +1973,28 @@ function updateCleaning(dt) {
     if (g.progress >= 1) {
       g.alive = false;
       g.mesh.visible = false;
-      state.bagGarbage += g.value;
+      state.bag = Math.min(capacity(), state.bag + g.value);
       showBanner(`+${g.value} ед. лома`, 900);
-      checkZoneComplete();
     }
+    return;
+  }
+
+  if (!hit) return;
+
+  if (bagFull) {
+    sfxDeny();
+    return;
+  }
+
+  const unitsLeft = capacity() - state.bag;
+  const removed = cleanGround(hit.x, hit.z, dt, unitsLeft);
+  if (removed > 0) {
+    state.bag = Math.min(capacity(), state.bag + removed);
+    toolKick = 0.028;
+    sfxSuck();
+    if (Math.random() < 0.6) emitParticle(hit, 0.8, 1.1, 1.2);
+    lastCleanPoint.copy(hit);
+    checkMilestones();
   }
 }
 
@@ -1831,20 +2013,28 @@ function animate() {
   updateHUD(dt);
   updateMinimap(dt);
 
-  // анимации мира
+  // обновление текстуры грязи (не чаще 8 раз в секунду)
+  if (dirtDirty) {
+    dirtUploadTimer += dt;
+    if (dirtUploadTimer > 0.12) {
+      dirtUploadTimer = 0;
+      updateDirtTexture();
+    }
+  }
+
   hologram.rotation.y += dt * 1.3;
-  hologram.position.y = 4.1 + Math.sin(t * 1.8) * 0.13;
+  hologram.position.y = 3.9 + Math.sin(t * 1.8) * 0.12;
   hologramRing.rotation.z += dt * 0.9;
 
   for (let i = 0; i < toolRings.length; i++) {
-    toolRings[i].rotation.z += dt * (1.2 + i * 0.4);
+    toolRings[i].rotation.z += dt * (1.1 + i * 0.35);
   }
 
   for (const g of garbageItems) {
     if (!g.alive) continue;
     if (g.progress === 0) {
-      g.mesh.rotation.y += dt * 0.45;
-      g.mesh.position.y = g.baseY + Math.sin(t * 1.4 + g.id) * 0.06;
+      g.mesh.rotation.y += dt * 0.4;
+      g.mesh.position.y = g.baseY + Math.sin(t * 1.4 + g.id) * 0.05;
     }
   }
 
@@ -1858,7 +2048,6 @@ function animate() {
     try {
       composer.render();
     } catch (err) {
-      // если пост-обработка не завелась — рисуем напрямую
       composer = null;
       renderer.render(scene, camera);
     }
@@ -1894,7 +2083,7 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('pointerlockchange', () => {
   pointerLocked = document.pointerLockElement === canvas;
   if (!running) return;
-  if (!pointerLocked && !shopOpen && !mapOpen && !state.finished) {
+  if (!pointerLocked && !shopOpen && !mapOpen) {
     pauseScreen.classList.remove('hidden');
   } else {
     pauseScreen.classList.add('hidden');
@@ -1923,7 +2112,7 @@ window.addEventListener('mouseup', () => {
 });
 
 canvas.addEventListener('click', () => {
-  if (running && !shopOpen && !mapOpen && !lockBlocked && document.pointerLockElement !== canvas && !state.finished) {
+  if (running && !shopOpen && !mapOpen && !lockBlocked && document.pointerLockElement !== canvas) {
     requestLock();
   }
 });
@@ -1961,7 +2150,7 @@ document.addEventListener('keydown', (e) => {
 
   if (e.code === 'Tab') {
     e.preventDefault();
-    if (running && !state.finished) toggleShop();
+    if (running) toggleShop();
     return;
   }
 
@@ -1983,15 +2172,9 @@ window.addEventListener('blur', () => {
 window.addEventListener('beforeunload', save);
 
 /* ---------------- запуск ---------------- */
-function startGame(reset = false) {
-  if (reset) {
-    try {
-      localStorage.removeItem(SAVE_KEY);
-    } catch (_) {}
-  }
+function startGame() {
   ensureAudio();
   startScreen.classList.add('hidden');
-  winScreen.classList.add('hidden');
   bigmapScreen.classList.add('hidden');
   shopScreen.classList.add('hidden');
   pauseScreen.classList.add('hidden');
@@ -1999,68 +2182,60 @@ function startGame(reset = false) {
   shopOpen = false;
   hud.classList.remove('hidden');
   running = true;
-  player.pos.set(6, 0, 16);
+  player.pos.set(5, 0, 12);
   player.pos.y = heightAt(player.pos.x, player.pos.z);
   player.vel.set(0, 0, 0);
-  player.yaw = 0.357;
-  player.pitch = -0.08;
+  player.yaw = 0.36;
+  player.pitch = -0.12;
   requestLock();
   updateHUD(1);
   updateMinimap(1);
-  if (!state.finished) {
-    showBanner('Пункт приёма — голубой луч рядом. Карта участка — клавиша M', 5200);
-  }
+  showBanner('Вся поверхность в грязи. Чистите, сдавайте на базу (E) и улучшайте инструмент (Tab)', 6000);
 }
 
-document.getElementById('btn-start').addEventListener('click', () => startGame(false));
+document.getElementById('btn-start').addEventListener('click', () => startGame());
 document.getElementById('btn-reset').addEventListener('click', () => {
   try {
     localStorage.removeItem(SAVE_KEY);
   } catch (_) {}
   state.money = 0;
-  state.bagDust = 0;
-  state.bagGarbage = 0;
-  state.finished = false;
-  for (const u of UPGRADES) state.upgrades[u.id] = 0;
-  for (const p of dustPatches) {
-    p.amount = p.max;
-    p.alive = true;
-    p.group.visible = true;
-    applyDustVisual(p);
-  }
+  state.bag = 0;
+  state.toolLevel = 0;
+  state.bagLevel = 0;
+  state.bootsLevel = 0;
+  state.milestones = 0;
+  dirt.fill(1);
+  dirtRemaining = DIRT_TOTAL;
+  updateDirtTexture();
+  updateToolModel();
   for (const g of garbageItems) {
     g.alive = true;
     g.mesh.visible = true;
     g.progress = 0;
-    g.lift = 0;
     g.mesh.scale.setScalar(1);
     g.mesh.position.set(g.x, g.baseY, g.z);
   }
-  startGame(true);
+  startGame();
 });
 
 document.getElementById('btn-close-shop').addEventListener('click', () => toggleShop(false));
-document.getElementById('btn-win-continue').addEventListener('click', () => {
-  winScreen.classList.add('hidden');
-  requestLock();
-  updateHUD(1);
-});
 
-/* ---------------- инициализация мира ---------------- */
+/* ---------------- инициализация ---------------- */
 buildSky();
 buildTerrain();
 buildMountains();
-buildDust();
+buildDirt();
 buildGarbage();
 buildDepot();
 buildTool();
+buildBrushIndicator();
 buildParticles();
 
 const hasSave = load();
-for (const p of dustPatches) applyDustVisual(p);
+updateToolModel();
 
 document.getElementById('btn-start').textContent = hasSave ? 'Продолжить смену' : 'Начать смену';
-document.querySelector('#btn-start')?.focus?.();
+updateHUD(0);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) save();
