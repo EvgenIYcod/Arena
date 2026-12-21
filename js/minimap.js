@@ -9,8 +9,6 @@ const C = {
   gridStrong: 'rgba(79, 227, 245, 0.22)',
   craterFill: 'rgba(6, 10, 18, 0.55)',
   craterRim: 'rgba(150, 180, 215, 0.16)',
-  dust: '#c08a52',
-  dustEdge: '#6d4a26',
   scrap: '#ffc95c',
   scrapEdge: '#8a5f18',
   depot: '#4fe3f5',
@@ -33,13 +31,7 @@ function fitCanvas(canvas, fallback) {
   return { ctx, w, h };
 }
 
-function drawBackground(ctx, cx, cy, R, rings, labels) {
-  const grad = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R);
-  grad.addColorStop(0, C.bgInner);
-  grad.addColorStop(1, C.bgOuter);
-  ctx.fillStyle = grad;
-  ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-
+function drawGrid(ctx, cx, cy, R, rings) {
   ctx.lineWidth = 1;
   for (let i = 1; i <= rings; i++) {
     const r = (R * i) / rings;
@@ -48,7 +40,6 @@ function drawBackground(ctx, cx, cy, R, rings, labels) {
     ctx.strokeStyle = i === rings ? C.gridStrong : C.grid;
     ctx.stroke();
   }
-
   ctx.strokeStyle = C.grid;
   ctx.beginPath();
   ctx.moveTo(cx - R, cy);
@@ -56,18 +47,6 @@ function drawBackground(ctx, cx, cy, R, rings, labels) {
   ctx.moveTo(cx, cy - R);
   ctx.lineTo(cx, cy + R);
   ctx.stroke();
-
-  if (labels) {
-    ctx.fillStyle = 'rgba(143, 166, 180, 0.55)';
-    ctx.font = '9px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('С', cx, cy - R + 10);
-    ctx.fillText('Ю', cx, cy + R - 4);
-    ctx.textAlign = 'left';
-    ctx.fillText('З', cx - R + 5, cy - 4);
-    ctx.textAlign = 'right';
-    ctx.fillText('В', cx + R - 5, cy - 4);
-  }
 }
 
 function drawPlayer(ctx, cx, cy, yaw) {
@@ -111,18 +90,6 @@ function drawDepot(ctx, sx, sy, scale) {
   ctx.stroke();
 }
 
-function drawDust(ctx, sx, sy, r, frac) {
-  ctx.beginPath();
-  ctx.arc(sx, sy, Math.max(2.2, r), 0, Math.PI * 2);
-  ctx.fillStyle = C.dust;
-  ctx.globalAlpha = 0.22 + 0.62 * frac;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = C.dustEdge;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-}
-
 function drawScrap(ctx, sx, sy, size) {
   ctx.save();
   ctx.translate(sx, sy);
@@ -135,13 +102,24 @@ function drawScrap(ctx, sx, sy, size) {
   ctx.restore();
 }
 
+function drawDirtLayer(ctx, img, centerX, centerZ, scale, worldSize) {
+  if (!img) return;
+  ctx.save();
+  ctx.translate(centerX, centerZ);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = 0.9;
+  ctx.drawImage(img, -worldSize / 2, -worldSize / 2, worldSize, worldSize);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
 /* ---------- радар вокруг игрока ---------- */
 export function drawRadar(canvas, data) {
   const { ctx, w, h } = fitCanvas(canvas, 168);
   const cx = w / 2;
   const cy = h / 2;
   const R = Math.min(w, h) / 2 - 3;
-  const range = data.range || 52;
+  const range = data.range || 46;
   const scale = R / range;
   const px = data.player.x;
   const pz = data.player.z;
@@ -153,7 +131,16 @@ export function drawRadar(canvas, data) {
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
   ctx.clip();
 
-  drawBackground(ctx, cx, cy, R, 3, false);
+  const grad = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R);
+  grad.addColorStop(0, C.bgInner);
+  grad.addColorStop(1, C.bgOuter);
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+  // грязь
+  drawDirtLayer(ctx, data.dirtImage, cx, cy, scale, data.worldSize);
+
+  drawGrid(ctx, cx, cy, R, 3);
 
   const toX = (x) => cx + (x - px) * scale;
   const toY = (z) => cy + (z - pz) * scale;
@@ -166,23 +153,11 @@ export function drawRadar(canvas, data) {
     if (sx + rr < cx - R || sx - rr > cx + R || sy + rr < cy - R || sy - rr > cy + R) continue;
     ctx.beginPath();
     ctx.arc(sx, sy, rr, 0, Math.PI * 2);
-    ctx.fillStyle = C.craterFill;
-    ctx.fill();
     ctx.strokeStyle = C.craterRim;
     ctx.lineWidth = 1;
     ctx.stroke();
   }
 
-  // пыль
-  for (const p of data.dust) {
-    if (!p.alive) continue;
-    const sx = toX(p.x);
-    const sy = toY(p.z);
-    if (sx < cx - R - 10 || sx > cx + R + 10 || sy < cy - R - 10 || sy > cy + R + 10) continue;
-    drawDust(ctx, sx, sy, p.radius * scale, p.amount / p.max);
-  }
-
-  // мусор
   for (const g of data.garbage) {
     if (!g.alive) continue;
     const sx = toX(g.x);
@@ -191,14 +166,11 @@ export function drawRadar(canvas, data) {
     drawScrap(ctx, sx, sy, 2.4);
   }
 
-  // пункт приёма
   const dx = toX(data.depot.x);
   const dy = toY(data.depot.z);
-  const inRange = Math.hypot(dx - cx, dy - cy) < R - 8;
-  if (inRange) {
+  if (Math.hypot(dx - cx, dy - cy) < R - 8) {
     drawDepot(ctx, dx, dy, scale);
   } else {
-    // стрелка на краю радара
     const ang = Math.atan2(dy - cy, dx - cx);
     const ax = cx + Math.cos(ang) * (R - 10);
     const ay = cy + Math.sin(ang) * (R - 10);
@@ -219,7 +191,6 @@ export function drawRadar(canvas, data) {
   drawPlayer(ctx, cx, cy, data.player.yaw);
   ctx.restore();
 
-  // рамка радара
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
   ctx.strokeStyle = 'rgba(79, 227, 245, 0.45)';
@@ -242,7 +213,7 @@ export function drawRadar(canvas, data) {
   ctx.restore();
 }
 
-/* ---------- развёрнутая карта всего участка ---------- */
+/* ---------- развёрнутая карта ---------- */
 export function drawFullMap(canvas, data) {
   const { ctx, w, h } = fitCanvas(canvas, 520);
   const size = Math.min(w, h);
@@ -265,10 +236,12 @@ export function drawFullMap(canvas, data) {
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
   ctx.clip();
 
-  // сетка каждые 20 м
+  drawDirtLayer(ctx, data.dirtImage, cx, cy, scale, data.worldSize);
+
+  // сетка каждые 10 м
   ctx.strokeStyle = C.grid;
   ctx.lineWidth = 1;
-  for (let m = -half; m <= half; m += 20) {
+  for (let m = -half; m <= half; m += 10) {
     ctx.beginPath();
     ctx.moveTo(cx + m * scale, cy - R);
     ctx.lineTo(cx + m * scale, cy + R);
@@ -285,20 +258,9 @@ export function drawFullMap(canvas, data) {
   for (const c of data.craters) {
     ctx.beginPath();
     ctx.arc(toX(c.x), toY(c.z), c.r * scale, 0, Math.PI * 2);
-    const cg = ctx.createRadialGradient(toX(c.x), toY(c.z), 0, toX(c.x), toY(c.z), c.r * scale);
-    cg.addColorStop(0, 'rgba(3, 6, 12, 0.75)');
-    cg.addColorStop(0.82, 'rgba(9, 14, 22, 0.5)');
-    cg.addColorStop(1, 'rgba(150, 180, 215, 0.10)');
-    ctx.fillStyle = cg;
-    ctx.fill();
     ctx.strokeStyle = C.craterRim;
     ctx.lineWidth = 1;
     ctx.stroke();
-  }
-
-  for (const p of data.dust) {
-    if (!p.alive) continue;
-    drawDust(ctx, toX(p.x), toY(p.z), p.radius * scale, p.amount / p.max);
   }
 
   for (const g of data.garbage) {
@@ -320,19 +282,11 @@ export function drawFullMap(canvas, data) {
 
 /* ---------- счётчики ---------- */
 export function mapStats(data) {
-  let dustLeft = 0;
-  let dustTotal = 0;
   let scrapLeft = 0;
-  let scrapTotal = 0;
-
-  for (const p of data.dust) {
-    dustTotal += 1;
-    if (p.alive) dustLeft += 1;
-  }
-  for (const g of data.garbage) {
-    scrapTotal += 1;
-    if (g.alive) scrapLeft += 1;
-  }
-
-  return { dustLeft, dustTotal, scrapLeft, scrapTotal };
+  for (const g of data.garbage) if (g.alive) scrapLeft += 1;
+  return {
+    scrapLeft,
+    scrapTotal: data.garbage.length,
+    cleaned: data.cleanedPercent || 0,
+  };
 }

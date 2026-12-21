@@ -70,6 +70,24 @@
     <symbol id="ic-star" viewBox="0 0 24 24">
       <path d="m12 3.4 2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16.5 6.8 19.3 8 13.5l-4.4-4 5.9-.7z" />
     </symbol>
+    <symbol id="ic-vacuum" viewBox="0 0 24 24">
+      <path d="M9.2 4.2h5.6v4.2H9.2z" />
+      <path d="M6.6 8.4h10.8l1.8 6.4H4.8z" />
+      <path d="M4.8 14.8h14.4" />
+      <path d="M12 14.8v4.6" opacity=".6" />
+    </symbol>
+    <symbol id="ic-plasma" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="2.3" />
+      <path d="M6.7 7.6a7 7 0 0 0 0 8.8" />
+      <path d="M17.3 7.6a7 7 0 0 1 0 8.8" />
+      <path d="M4.2 5a10.6 10.6 0 0 0 0 14" opacity=".5" />
+      <path d="M19.8 5a10.6 10.6 0 0 1 0 14" opacity=".5" />
+    </symbol>
+    <symbol id="ic-lock" viewBox="0 0 24 24">
+      <rect x="5.6" y="10.4" width="12.8" height="9.6" rx="2.6" />
+      <path d="M8.6 10.4V8a3.4 3.4 0 0 1 6.8 0v2.4" />
+      <circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none" opacity=".7" />
+    </symbol>
     <symbol id="ic-close" viewBox="0 0 24 24">
       <path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6" />
     </symbol>
@@ -92,7 +110,7 @@
     <div class="stat">
       <svg class="icon stat-icon"><use href="#ic-radar" /></svg>
       <div class="stat-body">
-        <span class="stat-label">Зачистка участка</span>
+        <span class="stat-label">Очищено</span>
         <span class="stat-value" id="progress">0%</span>
         <div class="mini-bar"><div id="progress-fill"></div></div>
       </div>
@@ -126,7 +144,8 @@
     <div class="bag">
       <svg class="icon bag-icon"><use href="#ic-bag" /></svg>
       <div class="bag-bar"><div id="bag-fill"></div></div>
-      <span id="bag-text">0 / 40</span>
+      <span id="bag-text">0 / 100</span>
+      <span id="tool-name" class="tool-chip">Щётка · ур. 1</span>
     </div>
     <div class="keys">
       WASD — идти · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · M — карта · Tab — магазин · Esc — пауза
@@ -163,7 +182,7 @@
       <svg class="icon logo-icon"><use href="#ic-planet" /></svg>
     </div>
     <h1>ЛУННАЯ УБОРКА</h1>
-    <p class="tagline">Луна покрыта пылью и космическим мусором. Убирай, сдавай на пункт приёма, прокачивай снаряжение — и преврати нелепую работу в прибыльное дело.</p>
+    <p class="tagline">Вся поверхность Луны покрыта толстым слоем грязи. Начни с обычной щётки, сдавай грязь на пункт приёма, прокачивай инструмент — и доберись до плазменного очистителя.</p>
 
     <div class="controls-grid">
       <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> движение</div>
@@ -177,7 +196,7 @@
     </div>
 
     <div class="task">
-      <strong>Задача прототипа:</strong> очистить участок на 100% и прокачать снаряжение. Открой карту (<kbd>M</kbd>) — на ней видно всю пыль, лом и пункт приёма.
+      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Когда рюкзак полон, неси на базу (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: три уровня — <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
     </div>
 
     <button id="btn-start" class="primary">Начать смену</button>
@@ -198,8 +217,13 @@
 <!-- ======== МАГАЗИН ======== -->
 <div id="shop" class="overlay hidden">
   <div class="panel shop-panel">
+    <span class="corner tl"></span><span class="corner tr"></span>
+    <span class="corner bl"></span><span class="corner br"></span>
     <div class="shop-head">
-      <h2><svg class="icon h-icon"><use href="#ic-brush" /></svg> Мастерская</h2>
+      <div>
+        <h2><svg class="icon h-icon"><use href="#ic-brush" /></svg> МАСТЕРСКАЯ</h2>
+        <div class="shop-sub">ТЕРМИНАЛ СНАБЖЕНИЯ · ЛУНА-1</div>
+      </div>
       <div class="shop-money"><svg class="icon h-icon"><use href="#ic-coin" /></svg> <span id="shop-money">0 ₡</span></div>
     </div>
     <div class="shop-list" id="shop-list"></div>
@@ -209,15 +233,6 @@
   </div>
 </div>
 
-<!-- ======== ФИНАЛ ЗОНЫ ======== -->
-<div id="win" class="overlay hidden">
-  <div class="panel small">
-    <div class="logo"><svg class="icon logo-icon"><use href="#ic-trophy" /></svg></div>
-    <h2>Участок очищен!</h2>
-    <p id="win-text">Луна стала чище. Награда зачислена на счёт.</p>
-    <button id="btn-win-continue" class="primary">Продолжить</button>
-  </div>
-</div>
 
 <!-- ======== НЕТ WEBGL ======== -->
 <div id="unsupported" class="overlay hidden">
