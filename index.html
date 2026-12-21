@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Лунная уборка — 3D</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<!-- ======== HUD ======== -->
+<div id="hud" class="hidden">
+  <div class="hud-top">
+    <div class="stat">
+      <span class="stat-label">Баланс</span>
+      <span class="stat-value" id="money">0 ₡</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Зачистка участка</span>
+      <span class="stat-value" id="progress">0%</span>
+      <div class="mini-bar"><div id="progress-fill"></div></div>
+    </div>
+  </div>
+
+  <div id="crosshair">
+    <span class="ch-dot"></span>
+    <span class="ch-ring"></span>
+  </div>
+
+  <div id="prompt"></div>
+
+  <div class="hud-bottom">
+    <div class="bag">
+      <span class="bag-label">РЮКЗАК</span>
+      <div class="bag-bar"><div id="bag-fill"></div></div>
+      <span id="bag-text">0 / 40</span>
+    </div>
+    <div class="keys">
+      WASD — идти · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · Tab — магазин · Esc — пауза
+    </div>
+  </div>
+
+  <div id="banner" class="hidden"></div>
+</div>
+
+<!-- ======== СТАРТ ======== -->
+<div id="start" class="overlay">
+  <div class="panel">
+    <div class="logo">🌕</div>
+    <h1>ЛУННАЯ УБОРКА</h1>
+    <p class="tagline">Луна покрыта пылью и космическим мусором. Убирай, сдавай на пункт приёма, прокачивай снаряжение — и преврати нелепую работу в прибыльное дело.</p>
+
+    <div class="controls-grid">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> движение</div>
+      <div><kbd>Мышь</kbd> обзор</div>
+      <div><kbd>Shift</kbd> бег</div>
+      <div><kbd>Space</kbd> прыжок</div>
+      <div><kbd>ЛКМ</kbd> убирать / всасывать</div>
+      <div><kbd>E</kbd> сдать мусор на базе</div>
+      <div><kbd>Tab</kbd> магазин улучшений</div>
+      <div><kbd>Esc</kbd> пауза</div>
+    </div>
+
+    <div class="task">
+      <strong>Задача прототипа:</strong> очистить участок у базы на 100% и прокачать снаряжение. Начни с площадки перед пунктом приёма — там пыли больше всего.
+    </div>
+
+    <button id="btn-start" class="primary">Начать смену</button>
+    <p class="hint-small">Продолжить сохранённый прогресс можно кнопкой ниже</p>
+    <button id="btn-reset" class="ghost">Сбросить прогресс и начать заново</button>
+  </div>
+</div>
+
+<!-- ======== ПАУЗА ======== -->
+<div id="pause" class="overlay hidden">
+  <div class="panel small">
+    <h2>Пауза</h2>
+    <p>Клик по экрану — продолжить смену.</p>
+    <p class="hint-small">Tab — магазин улучшений</p>
+  </div>
+</div>
+
+<!-- ======== МАГАЗИН ======== -->
+<div id="shop" class="overlay hidden">
+  <div class="panel shop-panel">
+    <div class="shop-head">
+      <h2>Мастерская</h2>
+      <div class="shop-money">Баланс: <span id="shop-money">0 ₡</span></div>
+    </div>
+    <div class="shop-list" id="shop-list"></div>
+    <div class="shop-foot">
+      <button id="btn-close-shop" class="primary">Вернуться на Луну <span class="kbd-hint">Tab</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- ======== ФИНАЛ ЗОНЫ ======== -->
+<div id="win" class="overlay hidden">
+  <div class="panel small">
+    <div class="logo">🏆</div>
+    <h2>Участок очищен!</h2>
+    <p id="win-text">Луна стала чище. Награда зачислена на счёт.</p>
+    <button id="btn-win-continue" class="primary">Продолжить</button>
+  </div>
+</div>
+
+<!-- ======== НЕТ WEBGL ======== -->
+<div id="unsupported" class="overlay hidden">
+  <div class="panel small">
+    <h2>Не поддерживается</h2>
+    <p>Ваш браузер не умеет WebGL. Попробуйте Chrome, Firefox или Edge последней версии.</p>
+  </div>
+</div>
+
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
