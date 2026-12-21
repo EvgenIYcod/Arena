@@ -3068,9 +3068,21 @@ document.getElementById('btn-close-shop').addEventListener('click', () => toggle
 try {
   maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 } catch (_) {}
-TEX.sand = makeSandTextures();
-TEX.metal = makeWornMetalTextures();
-TEX.hazard = makeHazardTexture();
+try {
+  TEX.sand = makeSandTextures();
+} catch (_) {
+  TEX.sand = null;
+}
+try {
+  TEX.metal = makeWornMetalTextures();
+} catch (_) {
+  TEX.metal = null;
+}
+try {
+  TEX.hazard = makeHazardTexture();
+} catch (_) {
+  TEX.hazard = null;
+}
 
 buildSky();
 buildTerrain();
