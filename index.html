@@ -5,21 +5,113 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Лунная уборка — 3D</title>
 <link rel="stylesheet" href="style.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
 </head>
 <body>
 <canvas id="scene"></canvas>
+
+<!-- ====== Космические иконки ====== -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="ic-planet" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="6.1" />
+      <ellipse cx="12" cy="12" rx="10.6" ry="3.5" transform="rotate(-22 12 12)" />
+      <circle cx="9.3" cy="10.1" r="1.15" fill="currentColor" stroke="none" opacity=".5" />
+      <circle cx="13.7" cy="14.3" r="1.7" fill="currentColor" stroke="none" opacity=".3" />
+    </symbol>
+    <symbol id="ic-coin" viewBox="0 0 24 24">
+      <path d="M12 2.6 20.1 7v10L12 21.4 3.9 17V7z" />
+      <circle cx="12" cy="12" r="3.4" />
+      <path d="M12 8.6v6.8" opacity=".55" />
+    </symbol>
+    <symbol id="ic-radar" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.4" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 12l6.4-5.6" />
+      <path d="M6.9 15.4a5.7 5.7 0 0 0 8.4 1.4" opacity=".6" />
+    </symbol>
+    <symbol id="ic-map" viewBox="0 0 24 24">
+      <path d="M3.6 6.8 9 4.5l6 2.3 5.4-2.3v13L15 19.8l-6-2.3-5.4 2.3z" />
+      <path d="M9 4.5v13M15 6.8v13" opacity=".55" />
+    </symbol>
+    <symbol id="ic-brush" viewBox="0 0 24 24">
+      <path d="M4.6 6.6h9.2l3.6 3-3.6 3H4.6z" />
+      <path d="M7.6 12.6V18M10.6 12.6V18M13.6 12.6V18" />
+      <path d="M18.6 4.6l1.2 1.2M19.8 9.4h1.4" opacity=".6" />
+    </symbol>
+    <symbol id="ic-bag" viewBox="0 0 24 24">
+      <rect x="5.8" y="7.4" width="12.4" height="12.6" rx="3.2" />
+      <path d="M9.2 7.4V6a2.8 2.8 0 0 1 5.6 0v1.4" />
+      <path d="M9.4 12.6h5.2" opacity=".6" />
+    </symbol>
+    <symbol id="ic-boots" viewBox="0 0 24 24">
+      <path d="M6.4 17.4 12 10.6l5.6 6.8" />
+      <path d="M6.4 12.2 12 5.4l5.6 6.8" opacity=".55" />
+    </symbol>
+    <symbol id="ic-magnet" viewBox="0 0 24 24">
+      <path d="M6.4 17.2a5.6 5.6 0 1 1 11.2 0" />
+      <path d="M9.8 17.2a2.2 2.2 0 1 1 4.4 0" />
+      <circle cx="12" cy="19.4" r="1.1" fill="currentColor" stroke="none" opacity=".8" />
+    </symbol>
+    <symbol id="ic-trophy" viewBox="0 0 24 24">
+      <path d="M8.2 4.6h7.6v4.2a3.8 3.8 0 0 1-7.6 0z" />
+      <path d="M8.2 6H5.6a2.6 2.6 0 0 0 2.6 2.6" />
+      <path d="M15.8 6h2.6a2.6 2.6 0 0 1-2.6 2.6" />
+      <path d="M12 12.6v3.2" />
+      <path d="M8.6 19.4h6.8" />
+    </symbol>
+    <symbol id="ic-star" viewBox="0 0 24 24">
+      <path d="m12 3.4 2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16.5 6.8 19.3 8 13.5l-4.4-4 5.9-.7z" />
+    </symbol>
+    <symbol id="ic-close" viewBox="0 0 24 24">
+      <path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6" />
+    </symbol>
+    <symbol id="ic-arrow" viewBox="0 0 24 24">
+      <path d="M5 12h13M13 6.4 18.6 12 13 17.6" />
+    </symbol>
+  </defs>
+</svg>
 
 <!-- ======== HUD ======== -->
 <div id="hud" class="hidden">
   <div class="hud-top">
     <div class="stat">
-      <span class="stat-label">Баланс</span>
-      <span class="stat-value" id="money">0 ₡</span>
+      <svg class="icon stat-icon"><use href="#ic-coin" /></svg>
+      <div class="stat-body">
+        <span class="stat-label">Баланс</span>
+        <span class="stat-value" id="money">0 ₡</span>
+      </div>
     </div>
     <div class="stat">
-      <span class="stat-label">Зачистка участка</span>
-      <span class="stat-value" id="progress">0%</span>
-      <div class="mini-bar"><div id="progress-fill"></div></div>
+      <svg class="icon stat-icon"><use href="#ic-radar" /></svg>
+      <div class="stat-body">
+        <span class="stat-label">Зачистка участка</span>
+        <span class="stat-value" id="progress">0%</span>
+        <div class="mini-bar"><div id="progress-fill"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Мини-карта -->
+  <div class="map-wrap" id="map-wrap">
+    <div class="map-ring">
+      <canvas id="minimap"></canvas>
+    </div>
+    <button id="btn-map-open" class="map-expand" title="Развернуть карту (M)">
+      <svg class="icon"><use href="#ic-map" /></svg>
+      <span>M</span>
+    </button>
+    <div class="map-mini-legend">
+      <span><i class="dot dust"></i>пыль</span>
+      <span><i class="dot scrap"></i>лом</span>
+      <span><i class="dot depot"></i>база</span>
     </div>
   </div>
 
@@ -32,22 +124,44 @@
 
   <div class="hud-bottom">
     <div class="bag">
-      <span class="bag-label">РЮКЗАК</span>
+      <svg class="icon bag-icon"><use href="#ic-bag" /></svg>
       <div class="bag-bar"><div id="bag-fill"></div></div>
       <span id="bag-text">0 / 40</span>
     </div>
     <div class="keys">
-      WASD — идти · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · Tab — магазин · Esc — пауза
+      WASD — идти · Shift — бег · Space — прыжок · ЛКМ — убирать · E — сдать · M — карта · Tab — магазин · Esc — пауза
     </div>
   </div>
 
   <div id="banner" class="hidden"></div>
 </div>
 
+<!-- ======== РАЗВЁРНУТАЯ КАРТА ======== -->
+<div id="bigmap" class="overlay hidden">
+  <div class="panel map-panel">
+    <div class="map-head">
+      <h2><svg class="icon h-icon"><use href="#ic-map" /></svg> Карта участка</h2>
+      <div class="map-head-stats" id="map-stats"></div>
+    </div>
+    <div class="bigmap-box">
+      <canvas id="bigmap-canvas"></canvas>
+    </div>
+    <div class="map-legend-row">
+      <span><i class="dot dust"></i>лунная пыль</span>
+      <span><i class="dot scrap"></i>металлолом</span>
+      <span><i class="dot depot"></i>пункт приёма</span>
+      <span><i class="dot player"></i>вы</span>
+    </div>
+    <button id="btn-map-close" class="primary">Закрыть карту <span class="kbd-hint">M</span></button>
+  </div>
+</div>
+
 <!-- ======== СТАРТ ======== -->
 <div id="start" class="overlay">
   <div class="panel">
-    <div class="logo">🌕</div>
+    <div class="logo">
+      <svg class="icon logo-icon"><use href="#ic-planet" /></svg>
+    </div>
     <h1>ЛУННАЯ УБОРКА</h1>
     <p class="tagline">Луна покрыта пылью и космическим мусором. Убирай, сдавай на пункт приёма, прокачивай снаряжение — и преврати нелепую работу в прибыльное дело.</p>
 
@@ -58,16 +172,16 @@
       <div><kbd>Space</kbd> прыжок</div>
       <div><kbd>ЛКМ</kbd> убирать / всасывать</div>
       <div><kbd>E</kbd> сдать мусор на базе</div>
+      <div><kbd>M</kbd> карта участка</div>
       <div><kbd>Tab</kbd> магазин улучшений</div>
-      <div><kbd>Esc</kbd> пауза</div>
     </div>
 
     <div class="task">
-      <strong>Задача прототипа:</strong> очистить участок у базы на 100% и прокачать снаряжение. Начни с площадки перед пунктом приёма — там пыли больше всего.
+      <strong>Задача прототипа:</strong> очистить участок на 100% и прокачать снаряжение. Открой карту (<kbd>M</kbd>) — на ней видно всю пыль, лом и пункт приёма.
     </div>
 
     <button id="btn-start" class="primary">Начать смену</button>
-    <p class="hint-small">Продолжить сохранённый прогресс можно кнопкой ниже</p>
+    <p class="hint-small">Прогресс сохраняется автоматически</p>
     <button id="btn-reset" class="ghost">Сбросить прогресс и начать заново</button>
   </div>
 </div>
@@ -77,7 +191,7 @@
   <div class="panel small">
     <h2>Пауза</h2>
     <p>Клик по экрану — продолжить смену.</p>
-    <p class="hint-small">Tab — магазин улучшений</p>
+    <p class="hint-small"><kbd>M</kbd> карта · <kbd>Tab</kbd> магазин</p>
   </div>
 </div>
 
@@ -85,8 +199,8 @@
 <div id="shop" class="overlay hidden">
   <div class="panel shop-panel">
     <div class="shop-head">
-      <h2>Мастерская</h2>
-      <div class="shop-money">Баланс: <span id="shop-money">0 ₡</span></div>
+      <h2><svg class="icon h-icon"><use href="#ic-brush" /></svg> Мастерская</h2>
+      <div class="shop-money"><svg class="icon h-icon"><use href="#ic-coin" /></svg> <span id="shop-money">0 ₡</span></div>
     </div>
     <div class="shop-list" id="shop-list"></div>
     <div class="shop-foot">
@@ -98,7 +212,7 @@
 <!-- ======== ФИНАЛ ЗОНЫ ======== -->
 <div id="win" class="overlay hidden">
   <div class="panel small">
-    <div class="logo">🏆</div>
+    <div class="logo"><svg class="icon logo-icon"><use href="#ic-trophy" /></svg></div>
     <h2>Участок очищен!</h2>
     <p id="win-text">Луна стала чище. Награда зачислена на счёт.</p>
     <button id="btn-win-continue" class="primary">Продолжить</button>
@@ -109,7 +223,7 @@
 <div id="unsupported" class="overlay hidden">
   <div class="panel small">
     <h2>Не поддерживается</h2>
-    <p>Ваш браузер не умеет WebGL. Попробуйте Chrome, Firefox или Edge последней версии.</p>
+    <p>Ваш браузер не умеет WebGL2. Попробуйте Chrome, Firefox или Edge последней версии.</p>
   </div>
 </div>
 
