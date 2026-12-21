@@ -4,6 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { drawRadar, drawFullMap, mapStats } from './minimap.js';
 
 /* =========================================================
@@ -149,9 +150,9 @@ try {
   composer.addPass(new RenderPass(scene, camera));
   bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.48,
-    0.62,
-    0.86
+    0.28,
+    0.55,
+    0.95
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -476,8 +477,8 @@ function buildTerrain() {
   scene.add(mesh);
 
   // мелкие камешки
-  const rockGeo = new THREE.DodecahedronGeometry(0.3, 0);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8b857c, roughness: 0.92, flatShading: true });
+  const rockGeo = new THREE.SphereGeometry(0.32, 16, 12);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8b857c, roughness: 0.92 });
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 420);
   const dummy = new THREE.Object3D();
   const rr = mulberry32(555);
@@ -497,44 +498,75 @@ function buildTerrain() {
   scene.add(rocks);
 }
 
+function makeMountainGeometry(height, radius, rand) {
+  const profile = [];
+  const steps = 14;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const r = radius * Math.pow(Math.cos(t * Math.PI * 0.5), 0.72);
+    profile.push(new THREE.Vector2(Math.max(0.02, r), t * height));
+  }
+
+  const geo = new THREE.LatheGeometry(profile, 32);
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+  const sa = rand() * 12;
+  const sb = rand() * 12;
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const hf = clamp(v.y / height, 0, 1);
+    const ridge =
+      Math.sin(v.x * 0.22 + sa) * Math.cos(v.z * 0.19 + sb) * 0.16 +
+      Math.sin(v.x * 0.07 + v.z * 0.09 + sa) * 0.12;
+    const k = 1 + ridge * (1 - hf * 0.5);
+    pos.setXYZ(i, v.x * k, v.y + Math.sin(v.x * 0.18 + sb) * (1 - hf) * 1.2, v.z * k);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildMountains() {
   const rand = mulberry32(818);
 
   // дальняя подложка, чтобы за краем карты не было пустоты
   const farGround = new THREE.Mesh(
-    new THREE.CircleGeometry(520, 48),
-    new THREE.MeshStandardMaterial({ color: 0x2f3648, roughness: 1, metalness: 0 })
+    new THREE.CircleGeometry(560, 64),
+    new THREE.MeshStandardMaterial({ color: 0x333a4d, roughness: 1, metalness: 0 })
   );
   farGround.rotation.x = -Math.PI / 2;
   farGround.position.y = -7;
-  farGround.receiveShadow = false;
   scene.add(farGround);
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x3b4257,
+
+  const nearMat = new THREE.MeshStandardMaterial({
+    color: 0x464f66,
+    roughness: 0.95,
+    metalness: 0.06,
+  });
+  const farMat = new THREE.MeshStandardMaterial({
+    color: 0x39415a,
     roughness: 0.98,
-    metalness: 0.02,
-    flatShading: true,
+    metalness: 0.03,
   });
 
-  const inner = new THREE.MeshStandardMaterial({
-    color: 0x4a5169,
-    roughness: 0.98,
-    metalness: 0.02,
-    flatShading: true,
-  });
+  // горные гряды из округлых вершин
+  const clusters = 13;
+  for (let c = 0; c < clusters; c++) {
+    const baseAngle = (c / clusters) * Math.PI * 2 + rand() * 0.22;
+    const baseDist = 118 + rand() * 34;
+    const peaks = 3 + Math.floor(rand() * 3);
 
-  for (let i = 0; i < 46; i++) {
-    const angle = (i / 46) * Math.PI * 2 + rand() * 0.06;
-    const dist = 116 + rand() * 46;
-    const height = 14 + rand() * 34;
-    const radius = 12 + rand() * 22;
-    const peak = new THREE.Mesh(
-      new THREE.ConeGeometry(radius, height, 5 + Math.floor(rand() * 3), 1),
-      dist < 132 ? inner : mat
-    );
-    peak.position.set(Math.cos(angle) * dist, height / 2 - 6, Math.sin(angle) * dist);
-    peak.rotation.y = rand() * Math.PI;
-    scene.add(peak);
+    for (let p = 0; p < peaks; p++) {
+      const angle = baseAngle + (rand() - 0.5) * 0.3;
+      const dist = baseDist + (rand() - 0.5) * 26;
+      const height = 15 + rand() * 30;
+      const radius = 13 + rand() * 20;
+      const geo = makeMountainGeometry(height, radius, rand);
+      const mesh = new THREE.Mesh(geo, dist < 132 ? nearMat : farMat);
+      mesh.position.set(Math.cos(angle) * dist, -5, Math.sin(angle) * dist);
+      mesh.rotation.y = rand() * Math.PI * 2;
+      scene.add(mesh);
+    }
   }
 }
 
@@ -639,14 +671,14 @@ function buildDust() {
     group.add(mesh2);
 
     // камешки в пыли
-    const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x7b6a52, roughness: 0.95, flatShading: true });
+    const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x7b6a52, roughness: 0.95 });
     const pebbleCount = 4 + Math.floor(rand() * 4);
     for (let k = 0; k < pebbleCount; k++) {
       const pa = rand() * Math.PI * 2;
       const pr = rand() * radius * 0.8;
       const px = Math.cos(pa) * pr;
       const pz = Math.sin(pa) * pr;
-      const peb = new THREE.Mesh(new THREE.DodecahedronGeometry(0.1 + rand() * 0.16, 0), pebbleMat);
+      const peb = new THREE.Mesh(new THREE.SphereGeometry(0.1 + rand() * 0.16, 14, 10), pebbleMat);
       peb.position.set(px, heightAt(x + px, z + pz) - baseY + 0.12, pz);
       peb.rotation.set(rand() * 3, rand() * 3, rand() * 3);
       group.add(peb);
@@ -682,21 +714,26 @@ const GARBAGE_TYPES = [
   { type: 'pipe', value: 7 },
 ];
 
-function deformedRockGeometry(radius, jitter = 0.32) {
-  const geo = new THREE.IcosahedronGeometry(radius, 1);
+function deformedRockGeometry(radius, jitter = 0.24) {
+  const geo = new THREE.IcosahedronGeometry(radius, 2);
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     const n =
       1 +
-      jitter * Math.sin(v.x * 8.3 + v.y * 5.1 + v.z * 6.7) +
-      jitter * 0.5 * Math.cos(v.x * 4.2 - v.z * 5.5);
+      jitter * Math.sin(v.x * 3.1 + v.y * 2.4) +
+      jitter * 0.6 * Math.cos(v.z * 2.7 - v.x * 1.9) +
+      jitter * 0.3 * Math.sin(v.y * 4.3 + v.z * 3.9);
     v.multiplyScalar(n);
-    pos.setXYZ(i, v.x, v.y * 0.82, v.z);
+    pos.setXYZ(i, v.x, v.y * 0.86, v.z);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+function metalMat(color, roughness = 0.4, metalness = 0.8) {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
 }
 
 function makeGarbageMesh(type) {
@@ -706,42 +743,43 @@ function makeGarbageMesh(type) {
   if (type === 'rock') {
     const rock = new THREE.Mesh(
       deformedRockGeometry(0.55),
-      new THREE.MeshStandardMaterial({ color: 0x6b6862, roughness: 0.9, metalness: 0.15, flatShading: true })
+      new THREE.MeshStandardMaterial({ color: 0x6d6a64, roughness: 0.9, metalness: 0.12 })
     );
     rock.castShadow = true;
     rock.receiveShadow = true;
     group.add(rock);
   } else if (type === 'barrel') {
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.35, 0.35, 0.98, 24),
-      new THREE.MeshStandardMaterial({ color: 0xc0502f, roughness: 0.42, metalness: 0.5 })
-    );
+    const paint = metalMat(0xc0502f, 0.38, 0.55);
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.95, 36, 1), paint);
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
 
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.3, metalness: 0.85 });
-    for (const y of [-0.32, 0, 0.32]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.028, 6, 22), ringMat);
+    const domeGeo = new THREE.SphereGeometry(0.35, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+    const dome = new THREE.Mesh(domeGeo, paint);
+    dome.scale.y = 0.55;
+    dome.position.y = 0.475;
+    group.add(dome);
+
+    const ringMat = metalMat(0xdfe3e8, 0.26, 0.92);
+    for (const y of [-0.3, 0, 0.3]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.357, 0.032, 12, 36), ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = y;
       group.add(ring);
     }
 
     const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.352, 0.352, 0.1, 24),
-      new THREE.MeshStandardMaterial({ color: 0x3a2a10, emissive: 0xffb545, emissiveIntensity: 0.9 })
+      new THREE.CylinderGeometry(0.353, 0.353, 0.1, 36),
+      new THREE.MeshStandardMaterial({ color: 0x3a2a10, emissive: 0xffb545, emissiveIntensity: 0.45, roughness: 0.5 })
     );
-    stripe.position.y = 0.16;
+    stripe.position.y = 0.15;
     group.add(stripe);
-
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24), ringMat);
-    cap.position.y = 0.5;
-    group.add(cap);
   } else if (type === 'panel') {
     const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(1.18, 0.07, 0.78),
-      new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.35, metalness: 0.85 })
+      new RoundedBoxGeometry(1.18, 0.09, 0.78, 3, 0.04),
+      metalMat(0xb9c2cc, 0.3, 0.9)
     );
     frame.castShadow = true;
     group.add(frame);
@@ -749,80 +787,68 @@ function makeGarbageMesh(type) {
     const cellMat = new THREE.MeshStandardMaterial({
       color: 0x16224d,
       emissive: 0x2f6bff,
-      emissiveIntensity: 0.75,
-      roughness: 0.28,
-      metalness: 0.6,
+      emissiveIntensity: 0.4,
+      roughness: 0.25,
+      metalness: 0.65,
     });
     for (let cx = -1; cx <= 1; cx++) {
       for (let cz = -1; cz <= 1; cz += 2) {
-        const cell = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.3), cellMat);
+        const cell = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.05, 0.3, 2, 0.02), cellMat);
         cell.position.set(cx * 0.36, 0.05, cz * 0.19);
         group.add(cell);
       }
     }
-    group.rotation.z = 0.16;
+    group.rotation.z = 0.14;
   } else if (type === 'canister') {
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.26, 0.26, 0.8, 20),
-      new THREE.MeshStandardMaterial({ color: 0x2f8f6f, roughness: 0.45, metalness: 0.45 })
-    );
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 0.52, 14, 32), metalMat(0x2f8f6f, 0.42, 0.5));
     body.castShadow = true;
     group.add(body);
 
-    const capMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.3, metalness: 0.9 });
-    const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 20), capMat);
-    bottom.position.y = -0.44;
-    group.add(bottom);
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 20), capMat);
-    top.position.y = 0.44;
-    group.add(top);
-    const valve = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 12), capMat);
-    valve.position.y = 0.52;
+    const capMat = metalMat(0xd8d2c4, 0.26, 0.9);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 0.12, 24), capMat);
+    neck.position.y = 0.5;
+    group.add(neck);
+
+    const valve = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), capMat);
+    valve.position.y = 0.57;
     group.add(valve);
 
-    const strip = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.262, 0.262, 0.12, 20),
-      new THREE.MeshStandardMaterial({ color: 0x0f3a2c, emissive: 0x4dffc4, emissiveIntensity: 1.1 })
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.256, 0.256, 0.12, 32),
+      new THREE.MeshStandardMaterial({ color: 0x0f3a2c, emissive: 0x4dffc4, emissiveIntensity: 0.45, roughness: 0.45 })
     );
-    group.add(strip);
+    group.add(band);
   } else if (type === 'crate') {
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.92, 0.72, 0.92),
-      new THREE.MeshStandardMaterial({ color: 0x6a6f7a, roughness: 0.7, metalness: 0.35 })
-    );
+    const box = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.72, 0.9, 5, 0.1), metalMat(0x6a6f7a, 0.62, 0.45));
     box.castShadow = true;
     box.receiveShadow = true;
     group.add(box);
 
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.4, metalness: 0.8 });
-    for (const x of [-0.46, 0.46]) {
-      for (const z of [-0.46, 0.46]) {
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.76, 0.07), beamMat);
+    const beamMat = metalMat(0x9aa4b2, 0.34, 0.85);
+    for (const x of [-0.44, 0.44]) {
+      for (const z of [-0.44, 0.44]) {
+        const beam = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.76, 0.09, 2, 0.03), beamMat);
         beam.position.set(x, 0, z);
         group.add(beam);
       }
     }
+
     const plate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.16, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x2a1608, emissive: 0xffc95c, emissiveIntensity: 0.9 })
+      new RoundedBoxGeometry(0.42, 0.16, 0.05, 2, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0x2a1608, emissive: 0xffc95c, emissiveIntensity: 0.5, roughness: 0.5 })
     );
-    plate.position.set(0, 0.12, 0.47);
+    plate.position.set(0, 0.1, 0.46);
     group.add(plate);
   } else {
-    // труба
-    const pipe = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.14, 10, 26),
-      new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: 0.35, metalness: 0.9 })
-    );
+    const pipe = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.15, 18, 40), metalMat(0x8a8f98, 0.28, 0.92));
     pipe.castShadow = true;
     group.add(pipe);
-    const collar = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.19, 8, 26),
-      new THREE.MeshStandardMaterial({ color: 0x3f7f9e, roughness: 0.5, metalness: 0.6 })
-    );
-    collar.scale.set(1, 1, 0.35);
-    collar.position.z = 0.02;
+
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.2, 14, 40), metalMat(0x3f7f9e, 0.45, 0.65));
+    collar.scale.set(1, 1, 0.4);
+    collar.position.z = 0.03;
     group.add(collar);
+
     group.rotation.x = Math.PI / 2.4;
   }
 
@@ -893,42 +919,43 @@ function buildDepot() {
   depotGroup = new THREE.Group();
   depotGroup.position.set(DEPOT_POS.x, heightAt(DEPOT_POS.x, DEPOT_POS.z), DEPOT_POS.z);
 
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x2b3140, roughness: 0.65, metalness: 0.55 });
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.8, 0.34, 48), padMat);
-  pad.position.y = 0.17;
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x2b3140, roughness: 0.62, metalness: 0.55 });
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.82, 0.36, 64, 1), padMat);
+  pad.position.y = 0.18;
   pad.receiveShadow = true;
   pad.castShadow = true;
   depotGroup.add(pad);
 
   const padTop = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.2, 3.2, 0.06, 48),
-    new THREE.MeshStandardMaterial({ color: 0x1b2231, roughness: 0.5, metalness: 0.7 })
+    new THREE.CylinderGeometry(3.18, 3.18, 0.08, 64),
+    new THREE.MeshStandardMaterial({ color: 0x1c2333, roughness: 0.45, metalness: 0.7 })
   );
-  padTop.position.y = 0.36;
+  padTop.position.y = 0.38;
   depotGroup.add(padTop);
 
   const ringMat = new THREE.MeshStandardMaterial({
     color: 0x0a2a30,
     emissive: 0x4fe3f5,
-    emissiveIntensity: 2.6,
+    emissiveIntensity: 1.35,
     roughness: 0.35,
     metalness: 0.2,
   });
   glowMats.push(ringMat);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.07, 10, 80), ringMat);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.075, 14, 96), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.4;
+  ring.position.y = 0.42;
   depotGroup.add(ring);
 
-  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.04, 8, 64), ringMat);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.04, 12, 72), ringMat);
   ring2.rotation.x = -Math.PI / 2;
-  ring2.position.y = 0.4;
+  ring2.position.y = 0.42;
   depotGroup.add(ring2);
 
+  // контейнер со скруглёнными рёбрами
   const container = new THREE.Mesh(
-    new THREE.BoxGeometry(2.1, 1.8, 2.1),
-    new THREE.MeshStandardMaterial({ color: 0x3c4557, roughness: 0.5, metalness: 0.65 })
+    new RoundedBoxGeometry(2.1, 1.8, 2.1, 5, 0.16),
+    new THREE.MeshStandardMaterial({ color: 0x3c4557, roughness: 0.48, metalness: 0.68 })
   );
   container.position.y = 1.26;
   container.castShadow = true;
@@ -938,20 +965,20 @@ function buildDepot() {
   const stripeMat = new THREE.MeshStandardMaterial({
     color: 0x123b42,
     emissive: 0x4fe3f5,
-    emissiveIntensity: 1.9,
-    roughness: 0.4,
+    emissiveIntensity: 1.0,
+    roughness: 0.45,
   });
   glowMats.push(stripeMat);
 
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.12, 2.14), stripeMat);
+  const stripe = new THREE.Mesh(new RoundedBoxGeometry(2.16, 0.12, 2.16, 3, 0.05), stripeMat);
   stripe.position.y = 1.72;
   depotGroup.add(stripe);
 
   const lid = new THREE.Mesh(
-    new THREE.BoxGeometry(2.32, 0.18, 2.32),
-    new THREE.MeshStandardMaterial({ color: 0x4f5a6d, roughness: 0.42, metalness: 0.75 })
+    new RoundedBoxGeometry(2.32, 0.22, 2.32, 4, 0.09),
+    new THREE.MeshStandardMaterial({ color: 0x4f5a6d, roughness: 0.4, metalness: 0.78 })
   );
-  lid.position.y = 2.24;
+  lid.position.y = 2.26;
   lid.castShadow = true;
   depotGroup.add(lid);
 
@@ -959,42 +986,43 @@ function buildDepot() {
   const lightMat = new THREE.MeshStandardMaterial({
     color: 0x0b3a44,
     emissive: 0x7ff0ff,
-    emissiveIntensity: 3,
+    emissiveIntensity: 1.5,
+    roughness: 0.4,
   });
   glowMats.push(lightMat);
-  for (const sx of [-1.15, 1.15]) {
-    for (const sz of [-1.15, 1.15]) {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), lightMat);
-      bulb.position.set(sx, 2.42, sz);
+  for (const sx of [-1.1, 1.1]) {
+    for (const sz of [-1.1, 1.1]) {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), lightMat);
+      bulb.position.set(sx, 2.44, sz);
       depotGroup.add(bulb);
     }
   }
 
-  hologramRing = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.03, 8, 48), ringMat);
+  hologramRing = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.028, 12, 64), ringMat);
   hologramRing.position.y = 3.7;
   hologramRing.rotation.x = Math.PI / 2;
   depotGroup.add(hologramRing);
 
   hologram = new THREE.Mesh(
-    new THREE.ConeGeometry(0.45, 0.8, 4),
+    new THREE.ConeGeometry(0.42, 0.78, 24),
     new THREE.MeshStandardMaterial({
       color: 0x0d3940,
       emissive: 0x7ff0ff,
-      emissiveIntensity: 2.8,
+      emissiveIntensity: 1.1,
+      roughness: 0.4,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     })
   );
   hologram.position.y = 4.1;
-  hologram.rotation.y = Math.PI / 4;
   depotGroup.add(hologram);
 
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.0, 1.7, 22, 24, 1, true),
+    new THREE.CylinderGeometry(1.0, 1.7, 22, 32, 1, true),
     new THREE.MeshBasicMaterial({
       color: 0x4fe3f5,
       transparent: true,
-      opacity: 0.07,
+      opacity: 0.05,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1004,7 +1032,7 @@ function buildDepot() {
   beam.position.y = 11.5;
   depotGroup.add(beam);
 
-  const lamp = new THREE.PointLight(0x7ff0ff, 22, 26, 2);
+  const lamp = new THREE.PointLight(0x7ff0ff, 10, 24, 2);
   lamp.position.y = 3;
   depotGroup.add(lamp);
 
@@ -1018,57 +1046,81 @@ let toolRings = [];
 
 function buildTool() {
   toolGroup = new THREE.Group();
-  toolGroup.position.set(0.38, -0.34, -0.6);
+  toolGroup.position.set(0.38, -0.34, -0.62);
 
-  const metal = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.28, metalness: 0.92 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.3, metalness: 0.88 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x2a3040, roughness: 0.55, metalness: 0.5 });
   const accent = new THREE.MeshStandardMaterial({
-    color: 0x0f4048,
-    emissive: 0x4fe3f5,
-    emissiveIntensity: 2.6,
-    roughness: 0.3,
+    color: 0x12494f,
+    emissive: 0x2fd0e0,
+    emissiveIntensity: 0.55,
+    roughness: 0.4,
+    metalness: 0.2,
   });
   glowMats.push(accent);
 
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.5, 20), metal);
+  // корпус — скруглённая капсула
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.34, 12, 32), metal);
   body.rotation.x = Math.PI / 2;
+  body.castShadow = true;
   toolGroup.add(body);
 
-  const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.3, 20, 1, true), metal);
-  nozzle.rotation.x = -Math.PI / 2;
-  nozzle.position.z = -0.36;
-  nozzle.castShadow = true;
-  toolGroup.add(nozzle);
+  // раструб — округлый «колокол» (тело вращения)
+  const bellProfile = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12;
+    bellProfile.push(new THREE.Vector2(0.105 + Math.pow(t, 1.9) * 0.062, t * 0.2));
+  }
+  const bell = new THREE.Mesh(new THREE.LatheGeometry(bellProfile, 40), metal);
+  bell.rotation.x = -Math.PI / 2;
+  bell.position.z = -0.24;
+  bell.castShadow = true;
+  toolGroup.add(bell);
 
-  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 16, 1, true), accent);
-  inner.rotation.x = -Math.PI / 2;
-  inner.position.z = -0.34;
-  toolGroup.add(inner);
+  // скруглённая кромка раструба
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.022, 14, 44), metal);
+  lip.position.z = -0.44;
+  toolGroup.add(lip);
 
+  // мягкое свечение в глубине раструба
+  const glowDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.145, 36),
+    new THREE.MeshStandardMaterial({
+      color: 0x0d3b42,
+      emissive: 0x2fd0e0,
+      emissiveIntensity: 0.5,
+      roughness: 0.6,
+      side: THREE.DoubleSide,
+    })
+  );
+  glowDisc.position.z = -0.4;
+  toolGroup.add(glowDisc);
+
+  // декоративные кольца
   for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(0.13 + i * 0.012, 0.014, 8, 24), accent);
-    r.position.z = -0.22 + i * 0.09;
-    r.rotation.z = i * 0.7;
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.108 + i * 0.004, 0.012, 10, 32), accent);
+    r.position.z = -0.14 + i * 0.08;
     toolRings.push(r);
     toolGroup.add(r);
   }
 
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.23, 0.11), dark);
+  // рукоять и хват — со скруглёнными рёбрами
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.23, 0.11, 4, 0.035), dark);
   handle.position.set(0, -0.17, 0.1);
   handle.rotation.x = 0.2;
   toolGroup.add(handle);
 
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.2), dark);
+  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.08, 0.2, 4, 0.03), dark);
   grip.position.set(0, 0.12, 0.14);
   toolGroup.add(grip);
 
-  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.34, 16), dark);
-  tank.position.set(0.13, -0.02, 0.12);
+  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.14, 10, 28), dark);
+  tank.position.set(0.135, -0.02, 0.12);
   tank.rotation.x = Math.PI / 2;
   toolGroup.add(tank);
 
-  const lamp = new THREE.PointLight(0xbfe9ff, 3.2, 24, 2);
-  lamp.position.set(0, 0, -0.42);
+  const lamp = new THREE.PointLight(0xbfe9ff, 1.2, 18, 2);
+  lamp.position.set(0, 0, -0.45);
   toolGroup.add(lamp);
 
   camera.add(toolGroup);
@@ -1404,7 +1456,7 @@ function showBanner(text, ms = 2200) {
 function updateHUD(dt) {
   bagFill.style.width = `${clamp((bagTotal() / capacity()) * 100, 0, 100)}%`;
   bagFill.classList.toggle('full', bagTotal() >= capacity() - 0.5);
-  bagText.textContent = `${Math.floor(bagTotal())} / ${capacity()}`;
+  bagText.textContent = `${Math.ceil(bagTotal())} / ${capacity()}`;
 
   hudTimer += dt;
   if (hudTimer < 0.1) return;
@@ -1687,7 +1739,7 @@ function updateCleaning(dt) {
 
   let promptText = '';
   const distToDepot = Math.hypot(player.pos.x - DEPOT_POS.x, player.pos.z - DEPOT_POS.z);
-  const bagFull = bagTotal() >= capacity() - 0.01;
+  const bagFull = bagTotal() >= capacity() - 0.001;
 
   if (state.finished) {
     setPrompt('');
@@ -1716,7 +1768,7 @@ function updateCleaning(dt) {
   if (!inputActive() || !target || !mouseDown) return;
 
   if (target.kind === 'dust') {
-    if (bagFull) {
+    if (bagTotal() >= capacity() - 0.001) {
       sfxDeny();
       return;
     }
@@ -1739,7 +1791,9 @@ function updateCleaning(dt) {
     }
   } else {
     const g = target.ref;
-    if (bagTotal() + g.value > capacity()) {
+    // блокируем только когда рюкзак реально полон:
+    // иначе он «застревал» на 59 из 60 и ничего не всасывалось
+    if (bagTotal() >= capacity() - 0.001) {
       sfxDeny();
       return;
     }
