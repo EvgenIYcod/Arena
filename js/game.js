@@ -2442,6 +2442,7 @@ function load() {
 
   if (state.bag > capacity()) state.bag = capacity();
   updateDirtTexture();
+  updateCrust(true);          // после загрузки сразу считаем нормали корки
   return true;
 }
 
