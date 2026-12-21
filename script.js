@@ -7,8 +7,15 @@ const LINES = [
   [0, 3, 6], [1, 4, 7], [2, 5, 8],
   [0, 4, 8], [2, 4, 6],
 ];
-const PEER_PREFIX = "arena-ttt-";
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // без 0/O/1/I — не путаются
+
+// Публичные MQTT-брокеры (бесплатные, без регистрации).
+// Если один недоступен — пробуем следующий.
+const BROKERS = [
+  "wss://broker.hivemq.io:8884/mqtt",
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://test.mosquitto.org:8081/mqtt",
+];
 
 const cells = [...document.querySelectorAll(".cell")];
 const statusEl = document.getElementById("status");
@@ -37,13 +44,13 @@ let currentTurn = PLAYER;
 let gameOver = false;
 const score = { you: 0, draws: 0, bot: 0 };
 
-// --- Сеть (PeerJS / WebRTC) ---
-let peer = null;
-let conn = null;
+// --- Сеть (MQTT) ---
+let mqttClient = null;
 let roomCode = null;
 let isHost = false;
 let myMark = PLAYER;
-let peerConnected = false;
+let opponentJoined = false;
+let myClientId = "arena-ttt-" + Math.random().toString(36).slice(2, 10);
 
 function other(mark) {
   return mark === PLAYER ? BOT : PLAYER;
@@ -138,13 +145,13 @@ function highlight(line) {
 }
 
 function updateStatus() {
-  if (gameOver) return; // текст результата ставит place()
+  if (gameOver) return;
   if (mode === "bot") {
     statusEl.textContent = currentTurn === PLAYER ? "Ваш ход — поставьте ✕" : "Ход бота…";
   } else if (mode === "local") {
     statusEl.textContent = currentTurn === PLAYER ? "Ход ✕ (первый игрок)" : "Ход ○ (второй игрок)";
   } else {
-    if (!peerConnected) {
+    if (!opponentJoined) {
       statusEl.textContent = "Ожидание соперника…";
     } else {
       statusEl.textContent = currentTurn === myMark
@@ -157,11 +164,7 @@ function updateStatus() {
 
 function refreshCells() {
   cells.forEach((cell, i) => {
-    if (board[i]) {
-      cell.disabled = true;
-      return;
-    }
-    if (gameOver) {
+    if (board[i] || gameOver) {
       cell.disabled = true;
       return;
     }
@@ -170,7 +173,7 @@ function refreshCells() {
     } else if (mode === "local") {
       cell.disabled = false;
     } else {
-      cell.disabled = !peerConnected || currentTurn !== myMark;
+      cell.disabled = !opponentJoined || currentTurn !== myMark;
     }
   });
 }
@@ -226,16 +229,16 @@ function newGameLocal() {
 
 function newGame() {
   newGameLocal();
-  if (mode === "online" && peerConnected) {
+  if (mode === "online" && opponentJoined) {
     send({ type: "restart" });
   }
 }
 
-// ---------- Сеть ----------
+// ---------- Сеть (MQTT) ----------
 
 function generateCode() {
   let code = "";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
   }
   return code;
@@ -245,19 +248,23 @@ function roomUrl(code) {
   return `${location.origin}${location.pathname}?room=${code}`;
 }
 
+function roomTopic(code) {
+  return `arena-ttt/room/${code}`;
+}
+
 function showOnlineError(msg) {
   onlineError.textContent = msg;
   onlineError.hidden = !msg;
 }
 
 function setOnlineUI(state) {
-  // state: "idle" | "room"
   onlineIdle.hidden = state !== "idle";
   onlineRoom.hidden = state !== "room";
 }
 
 function send(msg) {
-  if (conn && conn.open) conn.send(msg);
+  if (!mqttClient || !mqttClient.connected) return;
+  mqttClient.publish(roomTopic(roomCode), JSON.stringify({ ...msg, from: myClientId }), { qos: 1 });
 }
 
 function sendSync() {
@@ -265,8 +272,16 @@ function sendSync() {
 }
 
 function handlePeerData(data) {
-  if (!data || typeof data !== "object") return;
-  if (data.type === "move") {
+  if (!data || typeof data !== "object" || data.from === myClientId) return;
+  if (data.type === "hello") {
+    opponentJoined = true;
+    onlineState.textContent = isHost
+      ? "Соперник подключился! Вы играете за ✕ — ваш ход."
+      : "Вы подключились! Вы играете за ○.";
+    if (isHost) sendSync();
+    updateStatus();
+  } else if (data.type === "move") {
+    opponentJoined = true;
     place(data.index, other(myMark));
   } else if (data.type === "restart") {
     newGameLocal();
@@ -274,6 +289,7 @@ function handlePeerData(data) {
     score.you = score.draws = score.bot = 0;
     renderScore();
   } else if (data.type === "sync") {
+    opponentJoined = true;
     board = [...data.board];
     currentTurn = data.currentTurn;
     gameOver = data.gameOver;
@@ -283,63 +299,109 @@ function handlePeerData(data) {
       c.className = "cell" + (board[i] ? " " + board[i].toLowerCase() : "");
     });
     renderScore();
+    onlineState.textContent = isHost
+      ? "Соперник подключился! Вы играете за ✕."
+      : "Вы подключились! Вы играете за ○.";
     updateStatus();
-  } else if (data.type === "hello") {
-    if (isHost) sendSync();
+  } else if (data.type === "bye") {
+    opponentJoined = false;
+    onlineState.textContent = "Соперник покинул комнату.";
+    updateStatus();
   }
 }
 
-function setupConn(c) {
-  conn = c;
-  c.on("open", () => {
-    peerConnected = true;
-    onlineState.textContent = isHost
-      ? "Соперник подключился! Вы играете за ✕ — ваш ход."
-      : "Вы подключились! Вы играете за ○ — ход за соперником.";
-    updateStatus();
-    if (!isHost) send({ type: "hello" });
-    else sendSync();
-  });
-  c.on("data", handlePeerData);
-  c.on("close", () => {
-    peerConnected = false;
-    onlineState.textContent = "Соперник отключился. Комната закрыта.";
-    updateStatus();
-  });
-  c.on("error", () => showOnlineError("Ошибка соединения с соперником."));
+function disconnectPeer() {
+  opponentJoined = false;
+  if (mqttClient) {
+    try {
+      if (mqttClient.connected) send({ type: "bye" });
+    } catch (_) {}
+    try { mqttClient.end(true); } catch (_) {}
+    mqttClient = null;
+  }
+  roomCode = null;
+}
+
+// Подключаемся к брокерам по очереди, пока один не ответит.
+function connectMqtt(onConnected) {
+  if (typeof mqtt === "undefined") {
+    showOnlineError("Не удалось загрузить сетевой модуль. Обновите страницу.");
+    onlineState.textContent = "Ошибка загрузки.";
+    return;
+  }
+  let attempt = 0;
+  const tryNext = () => {
+    if (attempt >= BROKERS.length) {
+      showOnlineError(
+        "Не удалось подключиться к серверу. Проверьте интернет, подождите минуту и нажмите кнопку ещё раз. " +
+        "Если не помогает — сыграйте против бота или вдвоём."
+      );
+      onlineState.textContent = "Нет соединения с сервером.";
+      return;
+    }
+    const url = BROKERS[attempt++];
+    onlineState.textContent = `Подключение к серверу (${attempt}/${BROKERS.length})…`;
+    const client = mqtt.connect(url, {
+      clientId: myClientId,
+      clean: true,
+      reconnectPeriod: 2000,
+      connectTimeout: 8000,
+      keepalive: 30,
+    });
+    let settled = false;
+    client.on("connect", () => {
+      if (settled) return;
+      settled = true;
+      mqttClient = client;
+      client.subscribe(roomTopic(roomCode), { qos: 1 }, (err) => {
+        if (err) {
+          showOnlineError("Не удалось войти в комнату. Попробуйте ещё раз.");
+          return;
+        }
+        onConnected();
+      });
+    });
+    client.on("message", (topic, payload) => {
+      if (topic !== roomTopic(roomCode)) return;
+      try {
+        handlePeerData(JSON.parse(payload.toString()));
+      } catch (_) {}
+    });
+    client.on("error", () => {
+      if (!settled) {
+        settled = true;
+        try { client.end(true); } catch (_) {}
+        tryNext();
+      }
+    });
+    client.on("close", () => {
+      if (!settled) {
+        settled = true;
+        tryNext();
+      } else if (mqttClient === client) {
+        onlineState.textContent = "Соединение потеряно, переподключаемся…";
+      }
+    });
+  };
+  tryNext();
 }
 
 function createRoom() {
   showOnlineError("");
-  if (typeof Peer === "undefined") {
-    showOnlineError("Не удалось загрузить сетевой модуль. Проверьте интернет и обновите страницу.");
-    return;
-  }
   disconnectPeer();
   isHost = true;
   myMark = PLAYER;
   roomCode = generateCode();
+  opponentJoined = false;
   newGameLocal();
   setOnlineUI("room");
   roomCodeEl.textContent = roomCode;
   shareLinkEl.value = roomUrl(roomCode);
   onlineState.textContent = "Создаём комнату…";
   updateStatus();
-
-  peer = new Peer(PEER_PREFIX + roomCode);
-  peer.on("open", () => {
-    onlineState.textContent = "Ждём соперника… Отправьте ему ссылку выше 👆";
-  });
-  peer.on("connection", (c) => setupConn(c));
-  peer.on("error", (err) => {
-    if (err.type === "unavailable-id") {
-      createRoom(); // код занят — сгенерировать другой
-    } else if (err.type === "network" || err.type === "server-error") {
-      showOnlineError("Не удалось подключиться к серверу. Проверьте интернет и попробуйте ещё раз.");
-      onlineState.textContent = "Ошибка подключения.";
-    } else {
-      showOnlineError("Ошибка сети: " + (err.message || err.type));
-    }
+  connectMqtt(() => {
+    onlineState.textContent = "Комната создана! Ждём соперника… Отправьте ему ссылку 👆";
+    updateStatus();
   });
 }
 
@@ -350,46 +412,21 @@ function joinRoom(code) {
     showOnlineError("Введите код комнаты.");
     return;
   }
-  if (typeof Peer === "undefined") {
-    showOnlineError("Не удалось загрузить сетевой модуль. Проверьте интернет и обновите страницу.");
-    return;
-  }
   disconnectPeer();
   isHost = false;
   myMark = BOT;
   roomCode = code;
+  opponentJoined = false;
   newGameLocal();
   setOnlineUI("room");
   roomCodeEl.textContent = code;
   shareLinkEl.value = roomUrl(code);
   onlineState.textContent = "Подключаемся к комнате…";
   updateStatus();
-
-  peer = new Peer();
-  peer.on("open", () => {
-    const c = peer.connect(PEER_PREFIX + code, { reliable: true });
-    setupConn(c);
+  connectMqtt(() => {
+    send({ type: "hello" });
+    onlineState.textContent = "Подключено! Ждём начала игры…";
   });
-  peer.on("error", (err) => {
-    if (err.type === "peer-unavailable") {
-      showOnlineError("Комната не найдена. Проверьте код и что друг ещё в игре.");
-      onlineState.textContent = "Комната не найдена.";
-    } else if (err.type === "network" || err.type === "server-error") {
-      showOnlineError("Не удалось подключиться к серверу. Проверьте интернет и попробуйте ещё раз.");
-      onlineState.textContent = "Ошибка подключения.";
-    } else {
-      showOnlineError("Ошибка сети: " + (err.message || err.type));
-    }
-  });
-}
-
-function disconnectPeer() {
-  peerConnected = false;
-  try { if (conn) conn.close(); } catch (_) {}
-  try { if (peer) peer.destroy(); } catch (_) {}
-  peer = null;
-  conn = null;
-  roomCode = null;
 }
 
 // ---------- Режимы ----------
@@ -402,7 +439,6 @@ const HINTS = {
 
 function setMode(next) {
   if (next === mode && next !== "online") {
-    // повторный клик по активному режиму — просто новая игра
     newGame();
     return;
   }
@@ -437,7 +473,7 @@ cells.forEach((cell) => {
     const index = Number(cell.dataset.index);
     if (gameOver || board[index]) return;
     if (mode === "bot" && currentTurn !== PLAYER) return;
-    if (mode === "online" && (!peerConnected || currentTurn !== myMark)) return;
+    if (mode === "online" && (!opponentJoined || currentTurn !== myMark)) return;
     place(index, mode === "local" ? currentTurn : mode === "bot" ? PLAYER : myMark);
     if (mode === "online") send({ type: "move", index });
   });
@@ -451,7 +487,7 @@ document.getElementById("restart").addEventListener("click", newGame);
 document.getElementById("reset-score").addEventListener("click", () => {
   score.you = score.draws = score.bot = 0;
   renderScore();
-  if (mode === "online" && peerConnected) send({ type: "resetScore" });
+  if (mode === "online" && opponentJoined) send({ type: "resetScore" });
   newGame();
 });
 difficultyEl.addEventListener("change", () => { if (mode === "bot") newGame(); });
@@ -483,7 +519,7 @@ document.getElementById("copy-link").addEventListener("click", async () => {
   setTimeout(() => (btn.textContent = old), 1500);
 });
 
-// Автоподключение по ссылке ?room=XXXX
+// Автоподключение по ссылке ?room=XXXXXX
 const params = new URLSearchParams(location.search);
 const roomFromUrl = params.get("room");
 if (roomFromUrl) {
