@@ -974,13 +974,23 @@ button.ghost:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
 .inv-slot {
   flex: 1 1 0;
   min-width: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 4px;
-  padding: 5px 6px;
+  column-gap: 4px;
+  padding: 4px 6px 3px;
   border: 1px solid rgba(255, 181, 74, 0.18);
   background: rgba(0, 0, 0, 0.38);
   border-radius: 3px;
+}
+
+.inv-slot .cap {
+  grid-column: 1 / -1;
+  font-size: 6.4px;
+  letter-spacing: 0.12em;
+  color: rgba(226, 205, 178, 0.42);
+  margin-top: 1px;
 }
 
 .inv-slot .icon { width: 13px; height: 13px; color: var(--cyan); flex: 0 0 auto; }

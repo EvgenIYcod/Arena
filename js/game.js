@@ -36,15 +36,15 @@ const CELL_SIZE = WORLD_SIZE / DIRT_RES;
 const CELL_AREA = CELL_SIZE * CELL_SIZE;
 const CELLS_PER_UNIT = 9;          // 9 ячеек грязи = 1 единица рюкзака
 const POWER_SCALE = (DIRT_RES / 256) * (DIRT_RES / 256);
-const CRUST = 0.09;                // толщина слоя грязи, м
+const CRUST = 0.2;                 // толщина слоя грязи, м
 const HALF = WORLD_SIZE / 2;
 
 /* ---------------- конфиг ---------------- */
 const TOOL = {
   names: ['Щётка', 'Пылесос', 'Плазма-очиститель'],
   icons: ['ic-brush', 'ic-vacuum', 'ic-plasma'],
-  radius: [1.7, 1.9, 2.1, 2.5, 2.8, 3.1, 3.7, 4.2, 4.7],
-  power: [22, 28, 35, 45, 58, 72, 95, 120, 150],
+  radius: [1.1, 1.25, 1.4, 1.6, 1.8, 2.0, 2.3, 2.6, 3.0],
+  power: [34, 43, 55, 70, 89, 111, 146, 185, 230],
   costs: [0, 500, 900, 1400, 2000, 2700, 3600, 4600, 5800],
 };
 
@@ -58,14 +58,14 @@ const BOOTS = {
   costs: [0, 500, 1100, 1900],
 };
 
-const PRICE = 6;                   // ₡ за единицу грязи
+const PRICE = 6;                   // кр. за единицу грязи
 const DEPOT_POS = { x: 0, z: 0 };
 const DEPOT_RADIUS = 4.6;
 
 /* сектора участка */
 const SECTORS = 8;                                  // 8 × 8 = 64 секции
 const SECTOR_SIZE = WORLD_SIZE / SECTORS;           // 17.5 м
-const SECTOR_BONUS = 150;                           // ₡ за полностью вычищенный сектор
+const SECTOR_BONUS = 150;                           // кр. за полностью вычищенный сектор
 const SECTOR_DONE_EPS = 0.995;
 
 /* ---------------- состояние ---------------- */
@@ -737,7 +737,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.24, 0.125);
+  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.24, 0.24);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -746,7 +746,7 @@ function buildSectorLines() {
     [HALF, HALF, -HALF, HALF],
     [-HALF, HALF, -HALF, -HALF],
   ];
-  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.35, 0.13);
+  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.35, 0.245);
   scene.add(sectorBorderMesh);
 }
 
@@ -772,7 +772,7 @@ function rebuildSectorHighlight(sx, sz) {
     [x1, z1, x0, z1, 0.16],
     [x0, z1, x0, z0, 0.16],
   ];
-  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.72, 0.14);
+  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.72, 0.25);
   scene.add(sectorHighlight);
 }
 
@@ -783,7 +783,7 @@ function claimSectors() {
     state.sectors[i] = true;
     state.money += SECTOR_BONUS;
     sfxSectorDone();
-    showBanner(`Сектор ${sectorName(i)} вычищен! +${SECTOR_BONUS} ₡`, 3000);
+    showBanner(`Сектор ${sectorName(i)} вычищен! +${SECTOR_BONUS} кр.`, 3000);
     save();
   }
 }
@@ -952,10 +952,19 @@ function buildDirt() {
 
   dirtMesh = new THREE.Mesh(dirtGeo, mat);
   dirtMesh.receiveShadow = true;
+  // тень от корки: только там, где реально есть грязь
+  const depthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: dirtTexture,
+    alphaTest: 0.5,
+  });
+  dirtMesh.customDepthMaterial = depthMat;
+  dirtMesh.castShadow = true;
   dirtMesh.renderOrder = 1;
   scene.add(dirtMesh);
 
   updateDirtTexture();
+  updateCrust(true);
 }
 
 /* билинейная выборка «сколько грязи» в точке */
@@ -1256,7 +1265,7 @@ function buildGarbage() {
       group.add(bit);
     }
 
-    const y = heightAt(x, z) + 0.45;
+    const y = heightAt(x, z) + CRUST * 0.9 + 0.45;
     group.position.set(x, y, z);
     group.rotation.y = rand() * Math.PI * 2;
     scene.add(group);
@@ -1283,7 +1292,7 @@ const glowMats = [];
 
 function buildDepot() {
   depotGroup = new THREE.Group();
-  depotGroup.position.set(DEPOT_POS.x, heightAt(DEPOT_POS.x, DEPOT_POS.z), DEPOT_POS.z);
+  depotGroup.position.set(DEPOT_POS.x, heightAt(DEPOT_POS.x, DEPOT_POS.z) + CRUST, DEPOT_POS.z);
 
   const pad = new THREE.Mesh(
     new THREE.CylinderGeometry(3.4, 3.62, 0.34, 64),
@@ -1597,6 +1606,8 @@ function updateToolModel() {
 
 /* ---------------- руки робота от первого лица ---------------- */
 let armsGroup = null;
+let armRight = null;
+let armLeft = null;
 
 function makeArm(shoulder, grip, thick) {
   const g = new THREE.Group();
@@ -1637,12 +1648,21 @@ function makeArm(shoulder, grip, thick) {
   return g;
 }
 
+const TOOL_BASE = new THREE.Vector3(0.38, -0.34, -0.62);
+
 function buildArms() {
   armsGroup = new THREE.Group();
-  const right = makeArm(new THREE.Vector3(0.6, -0.8, 0.02), new THREE.Vector3(0.34, -0.34, -0.64), 0.15);
-  const left = makeArm(new THREE.Vector3(-0.64, -0.9, 0.04), new THREE.Vector3(-0.22, -0.5, -0.6), 0.15);
-  armsGroup.add(right);
-  armsGroup.add(left);
+
+  // правая рука держит инструмент — её двигаем вместе с ним
+  armRight = new THREE.Group();
+  armRight.add(makeArm(new THREE.Vector3(0.6, -0.8, 0.02), new THREE.Vector3(0.34, -0.34, -0.64), 0.15));
+
+  // левая — свободна, только дышит
+  armLeft = new THREE.Group();
+  armLeft.add(makeArm(new THREE.Vector3(-0.64, -0.9, 0.04), new THREE.Vector3(-0.22, -0.5, -0.6), 0.15));
+
+  armsGroup.add(armRight);
+  armsGroup.add(armLeft);
   camera.add(armsGroup);
 }
 
@@ -1777,10 +1797,11 @@ function updateToolFx(dt, hit, cleaning) {
   if (cleaning && hit) {
     const r = toolRadius();
 
+    scrubPhase += dt * (tier === 0 ? 27 : 38);
+
     if (tier === 0) {
       // щётка: трёт — пыль летит в стороны, инструмент ходит туда-сюда
       scrubAmount = Math.min(1, scrubAmount + dt * 9);
-      scrubPhase += dt * 27;
       const p = new THREE.Vector3();
       for (let i = 0; i < 2; i++) {
         const a = Math.random() * Math.PI * 2;
@@ -1848,6 +1869,12 @@ function updateToolFx(dt, hit, cleaning) {
       toolModel.position.z = Math.sin(scrubPhase * 0.5) * 0.04 * k;
       toolModel.rotation.z = Math.sin(scrubPhase) * 0.18 * k;
       toolModel.rotation.x = Math.cos(scrubPhase * 0.7) * 0.08 * k;
+    } else if (cleaning && hit) {
+      // лёгкая вибрация работающего инструмента
+      toolModel.position.x = Math.sin(scrubPhase) * 0.0045;
+      toolModel.position.z = 0;
+      toolModel.rotation.z = Math.sin(scrubPhase * 0.8) * 0.013;
+      toolModel.rotation.x = Math.cos(scrubPhase * 0.7) * 0.007;
     } else {
       toolModel.position.x = 0;
       toolModel.position.z = 0;
@@ -2523,8 +2550,8 @@ function shopItemHTML(opts) {
   const button = isMax
     ? `<button class="buy maxed" disabled>МАКС</button>`
     : locked
-    ? `<button class="buy locked" disabled><svg class="icon tiny"><use href="#ic-lock"/></svg>${cost} ₡</button>`
-    : `<button class="buy" ${canBuy ? '' : 'disabled'} data-buy="${opts.id}">УЛУЧШИТЬ<br><span>${cost} ₡</span></button>`;
+    ? `<button class="buy locked" disabled><svg class="icon tiny"><use href="#ic-lock"/></svg>${cost} кр.</button>`
+    : `<button class="buy" ${canBuy ? '' : 'disabled'} data-buy="${opts.id}">УЛУЧШИТЬ<br><span>${cost} кр.</span></button>`;
 
   return `
     <div class="shop-item ${locked ? 'is-locked' : ''} tier-${tier}">
@@ -2547,7 +2574,7 @@ function shopItemHTML(opts) {
 }
 
 function renderShop() {
-  shopMoney.textContent = `${Math.round(state.money)} ₡`;
+  shopMoney.textContent = `${Math.round(state.money)} кр.`;
   shopList.innerHTML = '';
 
   // --- инструмент ---
@@ -2692,7 +2719,7 @@ function trySell() {
   state.money += earned;
   state.bag = 0;
   sfxSell();
-  showBanner(`Сдано → +${earned} ₡`);
+  showBanner(`Сдано → +${earned} кр.`);
   save();
   return true;
 }
@@ -2755,7 +2782,7 @@ function updatePlayer(dt) {
     player.pos.z *= k;
   }
 
-  const ground = heightAt(player.pos.x, player.pos.z);
+  const ground = heightAt(player.pos.x, player.pos.z) + dirtAt(player.pos.x, player.pos.z) * CRUST;
   if (player.pos.y <= ground) {
     player.pos.y = ground;
     player.vel.y = 0;
@@ -2768,7 +2795,7 @@ function updatePlayer(dt) {
     stepTimer += dt;
     if (stepTimer > 0.36) {
       stepTimer = 0;
-      emitDust(new THREE.Vector3(player.pos.x, ground + 0.06, player.pos.z), 0, 0.32, 0.4, 0.45, 0xc0ac8f);
+      emitDust(new THREE.Vector3(player.pos.x, ground + 0.05, player.pos.z), 0, 0.32, 0.4, 0.45, 0xc0ac8f);
     }
   }
   const bob = Math.sin(bobTime) * 0.05 * clamp(planarSpeed / speed, 0, 1);
@@ -2788,6 +2815,27 @@ function updatePlayer(dt) {
   if (armsGroup) {
     armsGroup.position.y = Math.sin(bobTime) * 0.007;
     armsGroup.position.x = Math.cos(bobTime * 0.5) * 0.006;
+  }
+
+  if (armRight) {
+    let dx = (toolGroup.position.x - TOOL_BASE.x) * 0.9;
+    let dy = (toolGroup.position.y - TOOL_BASE.y) * 0.9;
+    let dz = (toolGroup.position.z - TOOL_BASE.z) * 0.5;
+    let rz = toolGroup.rotation.z * 0.5;
+    let rx = 0;
+    if (toolModel) {
+      dx += toolModel.position.x * 0.95;
+      dz += toolModel.position.z * 0.95;
+      rz += toolModel.rotation.z * 0.35;
+      rx += toolModel.rotation.x * 0.3;
+    }
+    armRight.position.set(dx, dy, dz);
+    armRight.rotation.set(rx, 0, rz);
+  }
+
+  if (armLeft) {
+    armLeft.position.set(0, Math.sin(bobTime * 0.9 + 1) * 0.008, 0);
+    armLeft.rotation.set(Math.sin(bobTime * 0.7) * 0.02, 0, Math.sin(bobTime * 0.5) * 0.015);
   }
 }
 
@@ -2826,7 +2874,7 @@ function updateCleaning(dt) {
   const bagFull = state.bag >= capacity() - 0.5;
 
   if (distToDepot <= DEPOT_RADIUS) {
-    promptText = state.bag >= 0.5 ? `E — сдать (+${Math.round(state.bag * PRICE)} ₡)` : 'Пункт приёма пуст — идите чистить';
+    promptText = state.bag >= 0.5 ? `E — сдать (+${Math.round(state.bag * PRICE)} кр.)` : 'Пункт приёма пуст — идите чистить';
   } else if (scrap) {
     promptText = `ЛКМ — всосать лом (+${scrap.value} ед.)`;
   } else if (hit && bagFull) {
