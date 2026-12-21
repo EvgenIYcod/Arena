@@ -28,12 +28,13 @@ function mulberry32(seed) {
   };
 }
 
-const SAVE_KEY = 'moon-cleanup-save-v3';
+const SAVE_KEY = 'moon-cleanup-save-v4';
 const WORLD_SIZE = 140;
 const DIRT_RES = 256;              // сетка грязи (ячеек по стороне)
 const DIRT_TEX = 768;              // разрешение текстуры грязи
 const CELL_SIZE = WORLD_SIZE / DIRT_RES;
 const CELL_AREA = CELL_SIZE * CELL_SIZE;
+const CELLS_PER_UNIT = 4;          // 4 ячейки грязи = 1 единица рюкзака
 const HALF = WORLD_SIZE / 2;
 
 /* ---------------- конфиг ---------------- */
@@ -42,28 +43,28 @@ const TOOL = {
   icons: ['ic-brush', 'ic-vacuum', 'ic-plasma'],
   radius: [1.7, 1.9, 2.1, 2.5, 2.8, 3.1, 3.7, 4.2, 4.7],
   power: [22, 28, 35, 45, 58, 72, 95, 120, 150],
-  costs: [0, 120, 220, 380, 600, 900, 1250, 1700, 2200],
+  costs: [0, 500, 900, 1400, 2000, 2700, 3600, 4600, 5800],
 };
 
 const BAG = {
   values: [100, 160, 240, 340, 460],
-  costs: [0, 150, 350, 650, 1000],
+  costs: [0, 700, 1400, 2300, 3400],
 };
 
 const BOOTS = {
   values: [5.4, 6.2, 7.0, 7.8],
-  costs: [0, 150, 350, 600],
+  costs: [0, 500, 1100, 1900],
 };
 
-const PRICE = 8;                   // ₡ за единицу грязи
-const MILESTONES = [
-  { area: 200, bonus: 300 },
-  { area: 600, bonus: 600 },
-  { area: 1500, bonus: 1200 },
-  { area: 3000, bonus: 2500 },
-];
+const PRICE = 6;                   // ₡ за единицу грязи
 const DEPOT_POS = { x: 0, z: 0 };
 const DEPOT_RADIUS = 4.6;
+
+/* сектора участка */
+const SECTORS = 8;                                  // 8 × 8 = 64 секции
+const SECTOR_SIZE = WORLD_SIZE / SECTORS;           // 17.5 м
+const SECTOR_BONUS = 150;                           // ₡ за полностью вычищенный сектор
+const SECTOR_DONE_EPS = 0.995;
 
 /* ---------------- состояние ---------------- */
 const state = {
@@ -72,7 +73,7 @@ const state = {
   toolLevel: 0,
   bagLevel: 0,
   bootsLevel: 0,
-  milestones: 0,
+  sectors: new Array(SECTORS * SECTORS).fill(false),
 };
 
 const capacity = () => BAG.values[state.bagLevel];
@@ -97,6 +98,7 @@ const progressFill = document.getElementById('progress-fill');
 const bagFill = document.getElementById('bag-fill');
 const bagText = document.getElementById('bag-text');
 const toolNameEl = document.getElementById('tool-name');
+const sectorEl = document.getElementById('sector');
 const minimapCanvas = document.getElementById('minimap');
 const bigmapScreen = document.getElementById('bigmap');
 const bigmapCanvas = document.getElementById('bigmap-canvas');
@@ -534,6 +536,150 @@ function buildMountains() {
   }
 }
 
+/* ---------------- СЕКТОРА ---------------- */
+const CELLS_PS = DIRT_RES / SECTORS;
+const CELLS_PER_SECTOR = CELLS_PS * CELLS_PS;
+const sectorDirt = new Float32Array(SECTORS * SECTORS);
+const sectorStats = new Float32Array(SECTORS * SECTORS);
+let statsTimer = 0;
+
+let sectorLinesMesh = null;
+let sectorBorderMesh = null;
+let sectorHighlight = null;
+let highlightSector = -1;
+
+function sectorOf(x, z) {
+  const sx = clamp(Math.floor((x + HALF) / SECTOR_SIZE), 0, SECTORS - 1);
+  const sz = clamp(Math.floor((z + HALF) / SECTOR_SIZE), 0, SECTORS - 1);
+  return sz * SECTORS + sx;
+}
+
+function sectorName(i) {
+  const sx = i % SECTORS;
+  const sz = Math.floor(i / SECTORS);
+  return `${String.fromCharCode(65 + sx)}-${sz + 1}`;
+}
+
+function sectorProgress(i) {
+  return 1 - sectorDirt[i] / CELLS_PER_SECTOR;
+}
+
+function computeSectorStats() {
+  sectorDirt.fill(0);
+  for (let iz = 0; iz < DIRT_RES; iz++) {
+    const base = Math.floor(iz / CELLS_PS) * SECTORS;
+    const rowOff = iz * DIRT_RES;
+    for (let ix = 0; ix < DIRT_RES; ix++) {
+      sectorDirt[base + Math.floor(ix / CELLS_PS)] += dirt[rowOff + ix];
+    }
+  }
+  for (let i = 0; i < sectorStats.length; i++) {
+    sectorStats[i] = 1 - sectorDirt[i] / CELLS_PER_SECTOR;
+  }
+}
+
+/* полоса по рельефу: от (x1,z1) до (x2,z2), ширина w */
+function pushRibbon(arr, x1, z1, x2, z2, w, lift) {
+  const len = Math.hypot(x2 - x1, z2 - z1);
+  const steps = Math.max(2, Math.ceil(len / 2));
+  const nx = (-(z2 - z1) / len) * (w / 2);
+  const nz = ((x2 - x1) / len) * (w / 2);
+
+  let prevL = null;
+  let prevR = null;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = x1 + (x2 - x1) * t;
+    const z = z1 + (z2 - z1) * t;
+    const y = heightAt(x, z) + lift;
+    const L = [x - nx, y, z - nz];
+    const R = [x + nx, y, z + nz];
+    if (prevL) {
+      arr.push(...prevL, ...prevR, ...R);
+      arr.push(...prevL, ...R, ...L);
+    }
+    prevL = L;
+    prevR = R;
+  }
+}
+
+function ribbonMesh(segments, color, opacity, lift) {
+  const arr = [];
+  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.14, lift);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+  const mat = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+function buildSectorLines() {
+  const inner = [];
+  for (let i = 1; i < SECTORS; i++) {
+    const p = -HALF + i * SECTOR_SIZE;
+    inner.push([p, -HALF, p, HALF]);
+    inner.push([-HALF, p, HALF, p]);
+  }
+  sectorLinesMesh = ribbonMesh(inner, 0x4fe3f5, 0.2, 0.075);
+  scene.add(sectorLinesMesh);
+
+  const border = [
+    [-HALF, -HALF, HALF, -HALF],
+    [HALF, -HALF, HALF, HALF],
+    [HALF, HALF, -HALF, HALF],
+    [-HALF, HALF, -HALF, -HALF],
+  ];
+  sectorBorderMesh = ribbonMesh(border, 0x6ff0ff, 0.42, 0.08);
+  scene.add(sectorBorderMesh);
+}
+
+function rebuildSectorHighlight(sx, sz) {
+  const idx = sz * SECTORS + sx;
+  if (idx === highlightSector) return;
+  highlightSector = idx;
+
+  if (sectorHighlight) {
+    scene.remove(sectorHighlight);
+    sectorHighlight.geometry.dispose();
+    sectorHighlight.material.dispose();
+    sectorHighlight = null;
+  }
+
+  const x0 = -HALF + sx * SECTOR_SIZE;
+  const x1 = x0 + SECTOR_SIZE;
+  const z0 = -HALF + sz * SECTOR_SIZE;
+  const z1 = z0 + SECTOR_SIZE;
+  const segs = [
+    [x0, z0, x1, z0, 0.16],
+    [x1, z0, x1, z1, 0.16],
+    [x1, z1, x0, z1, 0.16],
+    [x0, z1, x0, z0, 0.16],
+  ];
+  sectorHighlight = ribbonMesh(segs, 0x9ff6ff, 0.62, 0.095);
+  scene.add(sectorHighlight);
+}
+
+function claimSectors() {
+  for (let i = 0; i < sectorStats.length; i++) {
+    if (state.sectors[i]) continue;
+    if (sectorStats[i] < SECTOR_DONE_EPS) continue;
+    state.sectors[i] = true;
+    state.money += SECTOR_BONUS;
+    sfxSectorDone();
+    showBanner(`Сектор ${sectorName(i)} вычищен! +${SECTOR_BONUS} ₡`, 3000);
+    save();
+  }
+}
+
 /* ---------------- ГРЯЗЬ ПО ВСЕЙ ПОВЕРХНОСТИ ---------------- */
 const dirt = new Float32Array(DIRT_RES * DIRT_RES).fill(1);
 const DIRT_TOTAL = dirt.length;
@@ -660,7 +806,7 @@ function cleanGround(px, pz, dt, maxUnits) {
 
   // сколько ячеек можем убрать за этот кадр (и сколько влезет в рюкзак)
   let power = toolPower() * dt;
-  if (typeof maxUnits === 'number') power = Math.min(power, maxUnits);
+  if (typeof maxUnits === 'number') power = Math.min(power, maxUnits * CELLS_PER_UNIT);
   if (power <= 0) return 0;
 
   const per = power / idxs.length;
@@ -1222,71 +1368,308 @@ function buildBrushIndicator() {
   brushRing.userData.group = group;
 }
 
-/* ---------------- частицы ---------------- */
-const PARTICLE_COUNT = 380;
-let particleGeo;
-const particles = [];
+/* ---------------- эффекты инструментов ---------------- */
+const nozzleWorld = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+let beamMesh = null;
+let vacCone = null;
+let heatSpot = null;
+let scrubPhase = 0;
+let scrubAmount = 0;
+let lastScrubSound = 0;
 
-function buildParticles() {
-  const positions = new Float32Array(PARTICLE_COUNT * 3);
-  for (let i = 0; i < PARTICLE_COUNT; i++) {
-    positions[i * 3 + 1] = -1000;
-    particles.push({ alive: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, max: 1 });
-  }
-  particleGeo = new THREE.BufferGeometry();
-  particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-  const points = new THREE.Points(
-    particleGeo,
-    new THREE.PointsMaterial({
-      color: 0xc9b795,
-      size: 0.14,
+function buildToolFx() {
+  const beamGeo = new THREE.CylinderGeometry(0.052, 0.016, 1, 10, 1, true);
+  beamGeo.translate(0, 0.5, 0);
+  beamMesh = new THREE.Mesh(
+    beamGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xa8f7ff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.55,
       depthWrite: false,
-      sizeAttenuation: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
     })
   );
-  points.frustumCulled = false;
-  scene.add(points);
+  beamMesh.visible = false;
+  beamMesh.renderOrder = 5;
+  scene.add(beamMesh);
+
+  const coneGeo = new THREE.ConeGeometry(0.06, 1, 18, 1, true);
+  coneGeo.translate(0, -0.5, 0);
+  vacCone = new THREE.Mesh(
+    coneGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x9fe9ff,
+      transparent: true,
+      opacity: 0.12,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    })
+  );
+  vacCone.visible = false;
+  vacCone.renderOrder = 5;
+  scene.add(vacCone);
+
+  heatSpot = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: makeGlowTexture('rgba(215,255,255,1)', 'rgba(110,225,255,0.5)'),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  heatSpot.visible = false;
+  heatSpot.renderOrder = 6;
+  scene.add(heatSpot);
 }
 
-function emitParticle(origin, spread = 0.7, speed = 1.3, up = 1.1) {
-  const p = particles.find((x) => !x.alive);
-  if (!p) return;
+function updateToolFx(dt, hit, cleaning) {
+  camera.updateMatrixWorld();
+  nozzleWorld.set(0.3, -0.26, -1.0).applyMatrix4(camera.matrixWorld);
+  const tier = toolTier();
+  let beamOn = false;
+  let coneOn = false;
+
+  if (cleaning && hit) {
+    const r = toolRadius();
+
+    if (tier === 0) {
+      // щётка: трёт — пыль летит в стороны, инструмент ходит туда-сюда
+      scrubAmount = Math.min(1, scrubAmount + dt * 9);
+      scrubPhase += dt * 27;
+      const p = new THREE.Vector3();
+      for (let i = 0; i < 2; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * r;
+        p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
+        p.y = heightAt(p.x, p.z);
+        emitDust(p, 0, 0.22, 1.7, 1.1, 0xbda88a);
+      }
+      if (actx && actx.currentTime - lastScrubSound > 0.055) {
+        lastScrubSound = actx.currentTime;
+        sfxScrub();
+      }
+      stopSustain();
+    } else if (tier === 1) {
+      // пылесос: пыль стягивается в раструб
+      scrubAmount = Math.max(0, scrubAmount - dt * 6);
+      const p = new THREE.Vector3();
+      for (let i = 0; i < 3; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * r;
+        p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
+        p.y = heightAt(p.x, p.z) + 0.06;
+        emitDust(p, 1, 0.04, 0, 0, 0xc9b492);
+      }
+      const dist = nozzleWorld.distanceTo(hit);
+      coneOn = true;
+      vacCone.position.copy(nozzleWorld);
+      vacCone.lookAt(hit);
+      vacCone.rotateX(-Math.PI / 2);
+      vacCone.scale.set(1, dist, 1);
+      vacCone.material.opacity = 0.1 + Math.random() * 0.05;
+      startSustain(1);
+    } else {
+      // плазма: луч и искры
+      scrubAmount = Math.max(0, scrubAmount - dt * 6);
+      beamOn = true;
+      const dist = nozzleWorld.distanceTo(hit);
+      beamMesh.position.copy(nozzleWorld);
+      beamMesh.lookAt(hit);
+      beamMesh.rotateX(Math.PI / 2);
+      beamMesh.scale.set(1, dist, 1);
+      beamMesh.material.opacity = 0.38 + Math.random() * 0.34;
+
+      heatSpot.position.copy(hit).addScaledVector(UP, 0.1);
+      const sc = 1.0 + Math.random() * 0.55;
+      heatSpot.scale.set(sc, sc, 1);
+
+      for (let i = 0; i < 3; i++) emitSpark(hit, i % 2 ? 0x9ff6ff : 0xd2b5ff, 2.6);
+      if (Math.random() < 0.25) emitDust(hit, 0, 0.4, 0.7, 1.6, 0xa89ac0);
+      startSustain(2);
+    }
+  } else {
+    scrubAmount = Math.max(0, scrubAmount - dt * 6);
+    stopSustain();
+  }
+
+  beamMesh.visible = beamOn;
+  vacCone.visible = coneOn;
+  heatSpot.visible = beamOn;
+
+  if (toolModel) {
+    if (tier === 0) {
+      const k = scrubAmount;
+      toolModel.position.x = Math.sin(scrubPhase) * 0.055 * k;
+      toolModel.position.z = Math.sin(scrubPhase * 0.5) * 0.04 * k;
+      toolModel.rotation.z = Math.sin(scrubPhase) * 0.18 * k;
+      toolModel.rotation.x = Math.cos(scrubPhase * 0.7) * 0.08 * k;
+    } else {
+      toolModel.position.x = 0;
+      toolModel.position.z = 0;
+      toolModel.rotation.z = 0;
+      toolModel.rotation.x = 0;
+    }
+  }
+}
+
+/* ---------------- частицы ---------------- */
+/* два пула: пыль (обычное смешивание) и искры (аддитивное) */
+
+function createPool(count, opts) {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) positions[i * 3 + 1] = -1000;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.PointsMaterial({
+    size: opts.size,
+    vertexColors: true,
+    transparent: true,
+    opacity: opts.opacity,
+    depthWrite: false,
+    sizeAttenuation: true,
+    blending: opts.blending,
+    fog: false,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.renderOrder = 4;
+  scene.add(points);
+
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    list.push({
+      i,
+      alive: false,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      life: 0,
+      max: 1,
+      mode: 0,
+    });
+  }
+  return { geo, mat, points, list, cursor: 0 };
+}
+
+const dustPool = createPool(420, { size: 0.17, opacity: 0.9, blending: THREE.NormalBlending });
+const sparkPool = createPool(260, { size: 0.13, opacity: 1, blending: THREE.AdditiveBlending });
+
+const _c = new THREE.Color();
+
+function takeParticle(pool) {
+  for (let k = 0; k < pool.list.length; k++) {
+    const p = pool.list[(pool.cursor + k) % pool.list.length];
+    if (!p.alive) {
+      pool.cursor = (p.i + 1) % pool.list.length;
+      return p;
+    }
+  }
+  const p = pool.list[pool.cursor];
+  pool.cursor = (pool.cursor + 1) % pool.list.length;
+  return p;
+}
+
+function setColor(pool, p, hex, jitter = 0.12) {
+  _c.set(hex);
+  const k = 1 + (Math.random() - 0.5) * jitter * 2;
+  const arr = pool.geo.attributes.color.array;
+  arr[p.i * 3] = clamp(_c.r * k, 0, 1);
+  arr[p.i * 3 + 1] = clamp(_c.g * k, 0, 1);
+  arr[p.i * 3 + 2] = clamp(_c.b * k, 0, 1);
+  pool.geo.attributes.color.needsUpdate = true;
+}
+
+/* mode: 0 — разлёт (щётка), 1 — всасывание (пылесос) */
+function emitDust(pos, mode, spread, speed, up, hex) {
+  const p = takeParticle(dustPool);
   p.alive = true;
   p.life = 0;
-  p.max = 0.45 + Math.random() * 0.5;
-  p.pos.copy(origin).add(
-    new THREE.Vector3((Math.random() - 0.5) * spread, Math.random() * 0.3, (Math.random() - 0.5) * spread)
+  p.mode = mode;
+  p.max = mode === 1 ? 0.42 + Math.random() * 0.25 : 0.5 + Math.random() * 0.5;
+  p.pos.set(
+    pos.x + (Math.random() - 0.5) * spread,
+    pos.y + 0.04 + Math.random() * 0.22,
+    pos.z + (Math.random() - 0.5) * spread
   );
-  p.vel.set((Math.random() - 0.5) * speed, up * (0.6 + Math.random()), (Math.random() - 0.5) * speed);
+  if (mode === 0) {
+    p.vel.set((Math.random() - 0.5) * speed, up * (0.5 + Math.random()), (Math.random() - 0.5) * speed);
+  } else {
+    p.vel.set(0, 0, 0);
+  }
+  setColor(dustPool, p, hex || 0xc8b493, 0.18);
 }
 
-function updateParticles(dt) {
-  const arr = particleGeo.attributes.position.array;
-  const pull = new THREE.Vector3();
-  for (let i = 0; i < particles.length; i++) {
-    const p = particles[i];
+function emitSpark(pos, hex, speed) {
+  const p = takeParticle(sparkPool);
+  p.alive = true;
+  p.life = 0;
+  p.mode = 2;
+  p.max = 0.22 + Math.random() * 0.3;
+  p.pos.copy(pos);
+  const a = Math.random() * Math.PI * 2;
+  const r = Math.random() * speed;
+  p.vel.set(Math.cos(a) * r, 1.2 + Math.random() * 2.4, Math.sin(a) * r);
+  setColor(sparkPool, p, hex || 0x8ff4ff, 0.25);
+}
+
+function updatePool(pool, dt, nozzle) {
+  const posArr = pool.geo.attributes.position.array;
+  for (const p of pool.list) {
     if (!p.alive) {
-      arr[i * 3 + 1] = -1000;
+      if (posArr[p.i * 3 + 1] !== -1000) posArr[p.i * 3 + 1] = -1000;
       continue;
     }
     p.life += dt;
     if (p.life >= p.max) {
       p.alive = false;
-      arr[i * 3 + 1] = -1000;
+      posArr[p.i * 3 + 1] = -1000;
       continue;
     }
-    pull.copy(camera.position).sub(p.pos).normalize().multiplyScalar(dt * 2.4);
-    p.vel.add(pull);
-    p.vel.y -= dt * 0.5;
-    p.pos.addScaledVector(p.vel, dt);
-    arr[i * 3] = p.pos.x;
-    arr[i * 3 + 1] = p.pos.y;
-    arr[i * 3 + 2] = p.pos.z;
+
+    if (p.mode === 0) {
+      p.vel.y -= dt * 2.2;
+      p.vel.multiplyScalar(1 - dt * 1.4);
+      p.pos.addScaledVector(p.vel, dt);
+    } else if (p.mode === 1) {
+      const dx = nozzle.x - p.pos.x;
+      const dy = nozzle.y - p.pos.y;
+      const dz = nozzle.z - p.pos.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      if (d < 0.28) {
+        p.alive = false;
+        posArr[p.i * 3 + 1] = -1000;
+        continue;
+      }
+      const k = (18 + 26 / Math.max(0.4, d)) * dt;
+      p.pos.x += (dx / d) * k;
+      p.pos.y += (dy / d) * k;
+      p.pos.z += (dz / d) * k;
+    } else {
+      p.vel.y -= dt * 7.5;
+      p.pos.addScaledVector(p.vel, dt);
+    }
+
+    posArr[p.i * 3] = p.pos.x;
+    posArr[p.i * 3 + 1] = p.pos.y;
+    posArr[p.i * 3 + 2] = p.pos.z;
   }
-  particleGeo.attributes.position.needsUpdate = true;
+  pool.geo.attributes.position.needsUpdate = true;
+}
+
+function updatePools(dt, nozzle) {
+  updatePool(dustPool, dt, nozzle);
+  updatePool(sparkPool, dt, nozzle);
 }
 
 /* ---------------- звук ---------------- */
@@ -1358,6 +1741,131 @@ function sfxUnlock() {
   tone(660, 0.14, 'triangle', 0.06);
   tone(880, 0.14, 'triangle', 0.06, 0.1);
   tone(1100, 0.24, 'triangle', 0.06, 0.2);
+}
+
+let noiseBuffer = null;
+function getNoise() {
+  if (noiseBuffer) return noiseBuffer;
+  const len = Math.floor(actx.sampleRate * 2);
+  noiseBuffer = actx.createBuffer(1, len, actx.sampleRate);
+  const d = noiseBuffer.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.02 * white) / 1.02;
+    d[i] = last * 3.2 + white * 0.25;
+  }
+  return noiseBuffer;
+}
+
+function sfxScrub() {
+  if (!actx) return;
+  const src = actx.createBufferSource();
+  src.buffer = getNoise();
+  const bp = actx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1500 + Math.random() * 900;
+  bp.Q.value = 1.2;
+  const g = actx.createGain();
+  const t = actx.currentTime;
+  g.gain.setValueAtTime(0.0, t);
+  g.gain.linearRampToValueAtTime(0.05, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  src.connect(bp).connect(g).connect(actx.destination);
+  src.start(t, Math.random() * 1.6);
+  src.stop(t + 0.12);
+}
+
+function sfxSectorDone() {
+  tone(720, 0.16, 'triangle', 0.06);
+  tone(960, 0.16, 'triangle', 0.06, 0.1);
+  tone(1280, 0.3, 'triangle', 0.06, 0.2);
+}
+
+/* длительные звуки инструментов */
+let sustain = { tier: -1, gain: null, nodes: [] };
+
+function startSustain(tier) {
+  if (!actx) return;
+  if (sustain.tier === tier) return;
+  stopSustain();
+
+  const g = actx.createGain();
+  g.gain.value = 0.0001;
+  g.connect(actx.destination);
+  const nodes = [];
+  const now = actx.currentTime;
+
+  if (tier === 1) {
+    // пылесос: низкий гул + шипение воздуха
+    const src = actx.createBufferSource();
+    src.buffer = getNoise();
+    src.loop = true;
+    const lp = actx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 620;
+    lp.Q.value = 5;
+    const lfo = actx.createOscillator();
+    lfo.frequency.value = 7;
+    const lfoGain = actx.createGain();
+    lfoGain.gain.value = 130;
+    lfo.connect(lfoGain).connect(lp.frequency);
+    src.connect(lp).connect(g);
+
+    const osc = actx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 56;
+    const og = actx.createGain();
+    og.gain.value = 0.35;
+    osc.connect(og).connect(g);
+
+    src.start();
+    osc.start();
+    lfo.start();
+    nodes.push(src, osc, lfo);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.15);
+  } else if (tier === 2) {
+    // плазма: треск и электрическое шипение
+    const src = actx.createBufferSource();
+    src.buffer = getNoise();
+    src.loop = true;
+    const hp = actx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2600;
+    src.connect(hp).connect(g);
+
+    const osc = actx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = 118;
+    const lp = actx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 820;
+    const og = actx.createGain();
+    og.gain.value = 0.16;
+    osc.connect(og).connect(lp).connect(g);
+
+    src.start();
+    osc.start();
+    nodes.push(src, osc);
+    g.gain.linearRampToValueAtTime(0.04, now + 0.08);
+  }
+
+  sustain = { tier, gain: g, nodes };
+}
+
+function stopSustain() {
+  if (!sustain.gain || !actx) return;
+  const { gain, nodes } = sustain;
+  const now = actx.currentTime;
+  try {
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(Math.max(gain.gain.value, 0.0001), now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    for (const n of nodes) {
+      try { n.stop(now + 0.16); } catch (_) {}
+    }
+  } catch (_) {}
+  sustain = { tier: -1, gain: null, nodes: [] };
 }
 
 function sfxDeny() {
@@ -1485,7 +1993,7 @@ function save() {
     toolLevel: state.toolLevel,
     bagLevel: state.bagLevel,
     bootsLevel: state.bootsLevel,
-    milestones: state.milestones,
+    sectors: state.sectors.map((v) => (v ? 1 : 0)).join(''),
     garbage: garbageItems.map((g) => (g.alive ? 0 : 1)),
     dirt: encodeDirt(),
   };
@@ -1508,7 +2016,9 @@ function load() {
   state.toolLevel = clamp(Number(data.toolLevel) || 0, 0, TOOL.costs.length - 1);
   state.bagLevel = clamp(Number(data.bagLevel) || 0, 0, BAG.values.length - 1);
   state.bootsLevel = clamp(Number(data.bootsLevel) || 0, 0, BOOTS.values.length - 1);
-  state.milestones = clamp(Number(data.milestones) || 0, 0, MILESTONES.length);
+  if (typeof data.sectors === 'string' && data.sectors.length === SECTORS * SECTORS) {
+    for (let i = 0; i < SECTORS * SECTORS; i++) state.sectors[i] = data.sectors[i] === '1';
+  }
 
   if (typeof data.dirt === 'string' && data.dirt) decodeDirt(data.dirt);
 
@@ -1551,6 +2061,11 @@ function updateHUD(dt) {
   const area = cleanedArea();
   progressEl.textContent = `${Math.round(area)} м²`;
   progressFill.style.width = `${cleanedPercent()}%`;
+
+  const cs = sectorOf(player.pos.x, player.pos.z);
+  const csProgress = sectorProgress(cs);
+  sectorEl.textContent = `${sectorName(cs)} · ${Math.round(csProgress * 100)}%`;
+  sectorEl.classList.toggle('done', state.sectors[cs] || csProgress >= SECTOR_DONE_EPS);
 }
 
 function setPrompt(text) {
@@ -1583,6 +2098,9 @@ function collectMapData() {
   mapData.garbage = garbageItems;
   mapData.dirtImage = dirtCanvas;
   mapData.cleanedPercent = cleanedPercent();
+  mapData.sectorStats = sectorStats;
+  mapData.sectors = SECTORS;
+  mapData.currentSector = sectorOf(player.pos.x, player.pos.z);
   return mapData;
 }
 
@@ -1597,6 +2115,7 @@ function updateMinimap(dt) {
     drawFullMap(bigmapCanvas, data);
     const st = mapStats(data);
     mapStatsEl.innerHTML =
+      `Сектора: <b>${st.sectorsDone}/${st.sectorsTotal}</b> · ` +
       `Очищено: <b>${Math.round(cleanedArea())} м²</b> · ` +
       `Лом: <b>${st.scrapLeft}/${st.scrapTotal}</b>`;
   }
@@ -1612,6 +2131,7 @@ function toggleMap(force) {
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     setPrompt('');
     mapTimer = 1;
+    computeSectorStats();
     updateMinimap(0.1);
   } else {
     bigmapScreen.classList.add('hidden');
@@ -1673,7 +2193,8 @@ function renderShop() {
   const nextLine = isMaxTool
     ? 'Все инструменты прокачаны'
     : `Радиус ${TOOL.radius[lvl].toFixed(1)} → <b>${TOOL.radius[lvl + 1].toFixed(1)} м</b> · ` +
-      `скорость ${TOOL.power[lvl]} → <b>${TOOL.power[lvl + 1]}</b> ед/с`;
+      `скорость ${(TOOL.power[lvl] / CELLS_PER_UNIT).toFixed(1)} → ` +
+      `<b>${(TOOL.power[lvl + 1] / CELLS_PER_UNIT).toFixed(1)}</b> ед/с`;
 
   shopList.innerHTML += shopItemHTML({
     id: 'tool',
@@ -1808,17 +2329,6 @@ function trySell() {
   return true;
 }
 
-function checkMilestones() {
-  const area = cleanedArea();
-  while (state.milestones < MILESTONES.length && area >= MILESTONES[state.milestones].area) {
-    const bonus = MILESTONES[state.milestones].bonus;
-    state.milestones += 1;
-    state.money += bonus;
-    sfxSell();
-    showBanner(`Очищено ${MILESTONES[state.milestones - 1].area} м²! Бонус +${bonus} ₡`, 3200);
-    save();
-  }
-}
 
 /* ---------------- игрок ---------------- */
 function updatePlayer(dt) {
@@ -1890,7 +2400,7 @@ function updatePlayer(dt) {
     stepTimer += dt;
     if (stepTimer > 0.36) {
       stepTimer = 0;
-      emitParticle(new THREE.Vector3(player.pos.x, ground + 0.08, player.pos.z), 0.3, 0.45, 0.5);
+      emitDust(new THREE.Vector3(player.pos.x, ground + 0.06, player.pos.z), 0, 0.32, 0.4, 0.45, 0x9b958c);
     }
   }
   const bob = Math.sin(bobTime) * 0.05 * clamp(planarSpeed / speed, 0, 1);
@@ -1953,6 +2463,10 @@ function updateCleaning(dt) {
   }
   setPrompt(promptText);
 
+  // эффекты инструмента: трение / всасывание / луч
+  const cleaningNow = active && mouseDown && !scrap && !!hit && !bagFull;
+  updateToolFx(dt, hit, cleaningNow);
+
   if (!active || !mouseDown) return;
 
   // лом всасываем приоритетно
@@ -1968,7 +2482,8 @@ function updateCleaning(dt) {
     g.mesh.rotation.y += dt * 12;
     g.mesh.scale.setScalar(Math.max(0.05, 1 - g.progress * 0.9));
     sfxSuck();
-    if (Math.random() < 0.7) emitParticle(g.mesh.position, 0.5, 1.6, 1.5);
+    if (Math.random() < 0.7) emitDust(g.mesh.position, 1, 0.5, 0, 0, 0xffcf6a);
+    if (Math.random() < 0.25) emitSpark(g.mesh.position, 0xffd98a, 1.2);
 
     if (g.progress >= 1) {
       g.alive = false;
@@ -1987,14 +2502,11 @@ function updateCleaning(dt) {
   }
 
   const unitsLeft = capacity() - state.bag;
-  const removed = cleanGround(hit.x, hit.z, dt, unitsLeft);
+  const removed = cleanGround(hit.x, hit.z, dt, unitsLeft) / CELLS_PER_UNIT;
   if (removed > 0) {
     state.bag = Math.min(capacity(), state.bag + removed);
     toolKick = 0.028;
-    sfxSuck();
-    if (Math.random() < 0.6) emitParticle(hit, 0.8, 1.1, 1.2);
     lastCleanPoint.copy(hit);
-    checkMilestones();
   }
 }
 
@@ -2009,7 +2521,16 @@ function animate() {
 
   updatePlayer(dt);
   updateCleaning(dt);
-  updateParticles(dt);
+  updatePools(dt, nozzleWorld);
+
+  statsTimer += dt;
+  if (statsTimer > 0.35) {
+    statsTimer = 0;
+    computeSectorStats();
+    claimSectors();
+    const cs = sectorOf(player.pos.x, player.pos.z);
+    rebuildSectorHighlight(cs % SECTORS, Math.floor(cs / SECTORS));
+  }
   updateHUD(dt);
   updateMinimap(dt);
 
@@ -2203,7 +2724,9 @@ document.getElementById('btn-reset').addEventListener('click', () => {
   state.toolLevel = 0;
   state.bagLevel = 0;
   state.bootsLevel = 0;
-  state.milestones = 0;
+  state.sectors.fill(false);
+  highlightSector = -1;
+  computeSectorStats();
   dirt.fill(1);
   dirtRemaining = DIRT_TOTAL;
   updateDirtTexture();
@@ -2229,7 +2752,13 @@ buildGarbage();
 buildDepot();
 buildTool();
 buildBrushIndicator();
-buildParticles();
+buildToolFx();
+buildSectorLines();
+computeSectorStats();
+{
+  const cs0 = sectorOf(player.pos.x, player.pos.z);
+  rebuildSectorHighlight(cs0 % SECTORS, Math.floor(cs0 / SECTORS));
+}
 
 const hasSave = load();
 updateToolModel();

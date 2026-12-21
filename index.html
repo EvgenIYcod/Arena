@@ -115,6 +115,13 @@
         <div class="mini-bar"><div id="progress-fill"></div></div>
       </div>
     </div>
+    <div class="stat">
+      <svg class="icon stat-icon"><use href="#ic-map" /></svg>
+      <div class="stat-body">
+        <span class="stat-label">Сектор</span>
+        <span class="stat-value small" id="sector">A-1 · 0%</span>
+      </div>
+    </div>
   </div>
 
   <!-- Мини-карта -->
@@ -130,6 +137,7 @@
       <span><i class="dot dust"></i>пыль</span>
       <span><i class="dot scrap"></i>лом</span>
       <span><i class="dot depot"></i>база</span>
+      <span><i class="dot sector"></i>сектор</span>
     </div>
   </div>
 
@@ -196,7 +204,7 @@
     </div>
 
     <div class="task">
-      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Когда рюкзак полон, неси на базу (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: три уровня — <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
+      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Пол разбит на <b>64 сектора</b>: сектор, в котором стоишь, подсвечен, за полностью вычищенный дают бонус. Когда рюкзак полон, неси на базу (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
     </div>
 
     <button id="btn-start" class="primary">Начать смену</button>

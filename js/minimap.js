@@ -145,6 +145,35 @@ export function drawRadar(canvas, data) {
   const toX = (x) => cx + (x - px) * scale;
   const toY = (z) => cy + (z - pz) * scale;
 
+  // границы секторов
+  const nSec = data.sectors || 8;
+  const ssz = data.worldSize / nSec;
+  const halfW = data.worldSize / 2;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(159, 246, 255, 0.16)';
+  for (let i = 0; i <= nSec; i++) {
+    const g = -halfW + i * ssz;
+    if (Math.abs(g - px) <= range) {
+      ctx.beginPath();
+      ctx.moveTo(toX(g), cy - R);
+      ctx.lineTo(toX(g), cy + R);
+      ctx.stroke();
+    }
+    if (Math.abs(g - pz) <= range) {
+      ctx.beginPath();
+      ctx.moveTo(cx - R, toY(g));
+      ctx.lineTo(cx + R, toY(g));
+      ctx.stroke();
+    }
+  }
+
+  // текущий сектор
+  const csx = Math.min(nSec - 1, Math.max(0, Math.floor((px + halfW) / ssz)));
+  const csz = Math.min(nSec - 1, Math.max(0, Math.floor((pz + halfW) / ssz)));
+  ctx.strokeStyle = 'rgba(159, 246, 255, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(toX(-halfW + csx * ssz), toY(-halfW + csz * ssz), ssz * scale, ssz * scale);
+
   // кратеры
   for (const c of data.craters) {
     const sx = toX(c.x);
@@ -236,6 +265,9 @@ export function drawFullMap(canvas, data) {
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
   ctx.clip();
 
+  const toX = (x) => cx + x * scale;
+  const toY = (z) => cy + z * scale;
+
   drawDirtLayer(ctx, data.dirtImage, cx, cy, scale, data.worldSize);
 
   // сетка каждые 10 м
@@ -252,8 +284,22 @@ export function drawFullMap(canvas, data) {
     ctx.stroke();
   }
 
-  const toX = (x) => cx + x * scale;
-  const toY = (z) => cy + z * scale;
+  // границы секторов
+  const nSec = data.sectors || 8;
+  const ssz = data.worldSize / nSec;
+  ctx.strokeStyle = 'rgba(159, 246, 255, 0.3)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < nSec; i++) {
+    const p = -half + i * ssz;
+    ctx.beginPath();
+    ctx.moveTo(toX(p), cy - R);
+    ctx.lineTo(toX(p), cy + R);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - R, toY(p));
+    ctx.lineTo(cx + R, toY(p));
+    ctx.stroke();
+  }
 
   for (const c of data.craters) {
     ctx.beginPath();
@@ -269,7 +315,39 @@ export function drawFullMap(canvas, data) {
   }
 
   drawDepot(ctx, toX(data.depot.x), toY(data.depot.z), scale);
+
+  // подсветка текущего сектора
+  if (typeof data.currentSector === 'number') {
+    const sx = data.currentSector % nSec;
+    const sz = Math.floor(data.currentSector / nSec);
+    const x0 = toX(-half + sx * ssz);
+    const z0 = toY(-half + sz * ssz);
+    const w = ssz * scale;
+    ctx.fillStyle = 'rgba(159, 246, 255, 0.09)';
+    ctx.fillRect(x0, z0, w, w);
+    ctx.strokeStyle = 'rgba(159, 246, 255, 0.8)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(x0, z0, w, w);
+  }
+
   drawPlayer(ctx, toX(data.player.x), toY(data.player.z), data.player.yaw);
+
+  // проценты очистки по секторам
+  if (data.sectorStats) {
+    const fs = Math.max(8, Math.round(size / 46));
+    ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let sz = 0; sz < nSec; sz++) {
+      for (let sx = 0; sx < nSec; sx++) {
+        const pct = Math.round(data.sectorStats[sz * nSec + sx] * 100);
+        if (pct >= 100) ctx.fillStyle = 'rgba(110, 240, 192, 0.95)';
+        else if (pct > 0) ctx.fillStyle = 'rgba(225, 239, 248, 0.8)';
+        else ctx.fillStyle = 'rgba(150, 172, 192, 0.32)';
+        ctx.fillText(`${pct}%`, toX(-half + (sx + 0.5) * ssz), toY(-half + (sz + 0.5) * ssz));
+      }
+    }
+  }
 
   ctx.restore();
 
@@ -284,9 +362,18 @@ export function drawFullMap(canvas, data) {
 export function mapStats(data) {
   let scrapLeft = 0;
   for (const g of data.garbage) if (g.alive) scrapLeft += 1;
+  let sectorsDone = 0;
+  if (data.sectorStats) {
+    for (let i = 0; i < data.sectorStats.length; i++) {
+      if (data.sectorStats[i] >= 0.995) sectorsDone += 1;
+    }
+  }
+
   return {
     scrapLeft,
     scrapTotal: data.garbage.length,
     cleaned: data.cleanedPercent || 0,
+    sectorsDone,
+    sectorsTotal: data.sectorStats ? data.sectorStats.length : 0,
   };
 }
