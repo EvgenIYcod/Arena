@@ -36,15 +36,16 @@ const CELL_SIZE = WORLD_SIZE / DIRT_RES;
 const CELL_AREA = CELL_SIZE * CELL_SIZE;
 const CELLS_PER_UNIT = 9;          // 9 ячеек грязи = 1 единица рюкзака
 const POWER_SCALE = (DIRT_RES / 256) * (DIRT_RES / 256);
-const CRUST = 0.2;                 // толщина слоя грязи, м
+const CRUST = 0.32;                // толщина слоя грязи, м (видимый уступ)
+const CRUST_SEGS = 320;            // разрешение меша корки
 const HALF = WORLD_SIZE / 2;
 
 /* ---------------- конфиг ---------------- */
 const TOOL = {
   names: ['Щётка', 'Пылесос', 'Плазма-очиститель'],
   icons: ['ic-brush', 'ic-vacuum', 'ic-plasma'],
-  radius: [1.1, 1.25, 1.4, 1.6, 1.8, 2.0, 2.3, 2.6, 3.0],
-  power: [34, 43, 55, 70, 89, 111, 146, 185, 230],
+  radius: [0.75, 0.85, 0.95, 1.05, 1.2, 1.35, 1.5, 1.65, 1.8],
+  power: [28, 35, 44, 55, 70, 88, 114, 145, 180],
   costs: [0, 500, 900, 1400, 2000, 2700, 3600, 4600, 5800],
 };
 
@@ -737,7 +738,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.24, 0.24);
+  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.24, 0.4);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -746,7 +747,7 @@ function buildSectorLines() {
     [HALF, HALF, -HALF, HALF],
     [-HALF, HALF, -HALF, -HALF],
   ];
-  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.35, 0.245);
+  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.35, 0.42);
   scene.add(sectorBorderMesh);
 }
 
@@ -772,7 +773,7 @@ function rebuildSectorHighlight(sx, sz) {
     [x1, z1, x0, z1, 0.16],
     [x0, z1, x0, z0, 0.16],
   ];
-  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.72, 0.25);
+  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.72, 0.44);
   scene.add(sectorHighlight);
 }
 
@@ -847,6 +848,7 @@ let dirtTexture = null;
 let dirtMesh = null;
 let dirtGeo = null;
 let crustBaseY = null;
+let crustNoise = null;
 let crustTimer = 0;
 let dirtDirty = true;
 let dirtUploadTimer = 0;
@@ -936,6 +938,7 @@ function buildDirt() {
     map: dirtTexture,
     normalMap: TEX.sand ? TEX.sand.normalMap : null,
     normalScale: new THREE.Vector2(0.7, 0.7),
+    vertexColors: true,
     transparent: true,
     roughness: 0.98,
     metalness: 0,
@@ -945,10 +948,27 @@ function buildDirt() {
     polygonOffsetUnits: -2,
   });
 
-  dirtGeo = terrainGeo.clone();
+  // отдельная сетка под грязь: своё разрешение, чтобы уступ корки читался
+  dirtGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, CRUST_SEGS, CRUST_SEGS);
+  dirtGeo.rotateX(-Math.PI / 2);
   const dp = dirtGeo.attributes.position;
   crustBaseY = new Float32Array(dp.count);
-  for (let i = 0; i < dp.count; i++) crustBaseY[i] = dp.getY(i);
+  for (let i = 0; i < dp.count; i++) {
+    const bx = dp.getX(i);
+    const bz = dp.getZ(i);
+    crustBaseY[i] = heightAt(bx, bz);
+    dp.setY(i, crustBaseY[i]);
+  }
+  // шум обрыва считаем один раз (зависит только от x,z)
+  crustNoise = new Float32Array(dp.count);
+  for (let i = 0; i < dp.count; i++) {
+    const bx = dp.getX(i);
+    const bz = dp.getZ(i);
+    crustNoise[i] =
+      (Math.sin(bx * 2.7 + bz * 1.9) * 0.62 + Math.sin(bx * 6.1 - bz * 5.3) * 0.38) * CRUST * 0.5;
+  }
+  const crustColors = new Float32Array(dp.count * 3).fill(1);
+  dirtGeo.setAttribute('color', new THREE.BufferAttribute(crustColors, 3));
 
   dirtMesh = new THREE.Mesh(dirtGeo, mat);
   dirtMesh.receiveShadow = true;
@@ -984,16 +1004,38 @@ function dirtAt(x, z) {
   return a * (1 - fz) + b * fz;
 }
 
+/* высота слоя грязи в точке: у кромки подъём резкий, поэтому уступ видно */
+function crustFactor(x, z) {
+  const e = Math.min(1, dirtAt(x, z) * 2.2);
+  return e * e * (3 - 2 * e);
+}
+function crustY(x, z) {
+  return crustFactor(x, z) * CRUST;
+}
+
 /* поднимаем корку грязи: где грязно — слой выше, где чисто — вровень с песком */
 function updateCrust(recomputeNormals) {
   if (!dirtGeo || !crustBaseY) return;
   const pos = dirtGeo.attributes.position;
   const arr = pos.array;
+  const col = dirtGeo.attributes.color.array;
   for (let i = 0; i < pos.count; i++) {
     const o = i * 3;
-    arr[o + 1] = crustBaseY[i] + dirtAt(arr[o], arr[o + 2]) * CRUST;
+    const x = arr[o];
+    const z = arr[o + 2];
+    const e = Math.min(1, dirtAt(x, z) * 2.2);
+    const s = e * e * (3 - 2 * e);          // 0 — чисто, 1 — целая корка
+    const rim = s * (1 - s) * 4;            // максимум на кромке слоя
+    // рваный обрыв по краю слоя
+    arr[o + 1] = crustBaseY[i] + s * CRUST + rim * crustNoise[i];
+    // затемнение стенки слоя — видно даже без тени
+    const shade = 1 - rim * 0.55 - s * 0.05;
+    col[o] = shade;
+    col[o + 1] = shade;
+    col[o + 2] = shade;
   }
   pos.needsUpdate = true;
+  dirtGeo.attributes.color.needsUpdate = true;
   if (recomputeNormals) {
     dirtGeo.computeVertexNormals();
     dirtGeo.computeBoundingSphere();
@@ -1022,7 +1064,7 @@ function updateDirtTexture() {
   dirtDirty = false;
 
   crustTimer += 1;
-  updateCrust(crustTimer % 4 === 0);
+  updateCrust(crustTimer % 2 === 0);
 }
 
 /* Очистка круга вокруг точки. Возвращает, сколько грязи убрано (в ячейках) */
@@ -1265,7 +1307,7 @@ function buildGarbage() {
       group.add(bit);
     }
 
-    const y = heightAt(x, z) + CRUST * 0.9 + 0.45;
+    const y = heightAt(x, z) + CRUST + 0.45;
     group.position.set(x, y, z);
     group.rotation.y = rand() * Math.PI * 2;
     scene.add(group);
@@ -1807,7 +1849,7 @@ function updateToolFx(dt, hit, cleaning) {
         const a = Math.random() * Math.PI * 2;
         const rr = Math.sqrt(Math.random()) * r;
         p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
-        p.y = heightAt(p.x, p.z) + dirtAt(p.x, p.z) * CRUST;
+        p.y = heightAt(p.x, p.z) + crustY(p.x, p.z);
         emitDust(p, 0, 0.22, 1.7, 1.1, 0xd6bd97);
       }
       if (actx && actx.currentTime - lastScrubSound > 0.055) {
@@ -1823,7 +1865,7 @@ function updateToolFx(dt, hit, cleaning) {
         const a = Math.random() * Math.PI * 2;
         const rr = Math.sqrt(Math.random()) * r;
         p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
-        p.y = heightAt(p.x, p.z) + dirtAt(p.x, p.z) * CRUST + 0.04;
+        p.y = heightAt(p.x, p.z) + crustY(p.x, p.z) + 0.04;
         emitDust(p, 1, 0.04, 0, 0, 0xd3bd97);
       }
       const dist = nozzleWorld.distanceTo(hit);
@@ -2250,7 +2292,7 @@ const player = {
   onGround: true,
   eyeHeight: 1.72,
 };
-player.pos.y = heightAt(player.pos.x, player.pos.z);
+player.pos.y = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
 
 const keys = new Set();
 let mouseDown = false;
@@ -2295,7 +2337,7 @@ function groundHit(maxDist = 6) {
     const x = origin.x + dir.x * t;
     const y = origin.y + dir.y * t;
     const z = origin.z + dir.z * t;
-    const gy = heightAt(x, z);
+    const gy = heightAt(x, z) + crustY(x, z);
     if (y <= gy) return new THREE.Vector3(x, gy, z);
   }
   return null;
@@ -2782,7 +2824,7 @@ function updatePlayer(dt) {
     player.pos.z *= k;
   }
 
-  const ground = heightAt(player.pos.x, player.pos.z) + dirtAt(player.pos.x, player.pos.z) * CRUST;
+  const ground = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
   if (player.pos.y <= ground) {
     player.pos.y = ground;
     player.vel.y = 0;
@@ -2860,7 +2902,7 @@ function updateCleaning(dt) {
   if (hit && !scrap) {
     indicator.visible = true;
     const r = toolRadius();
-    indicator.position.set(hit.x, hit.y + dirtAt(hit.x, hit.z) * CRUST + 0.05, hit.z);
+    indicator.position.set(hit.x, hit.y + 0.05, hit.z);
     indicator.scale.setScalar(r * 0.78);
     brushRing.material.opacity = mouseDown ? 0.66 : 0.32;
   } else {
@@ -3126,7 +3168,7 @@ function startGame() {
   hud.classList.remove('hidden');
   running = true;
   player.pos.set(5, 0, 12);
-  player.pos.y = heightAt(player.pos.x, player.pos.z);
+  player.pos.y = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
   player.vel.set(0, 0, 0);
   player.yaw = 0.36;
   player.pitch = -0.12;
