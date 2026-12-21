@@ -31,7 +31,7 @@ function mulberry32(seed) {
 const SAVE_KEY = 'moon-cleanup-save-v4';
 const WORLD_SIZE = 140;
 const DIRT_RES = 384;              // сетка грязи (ячеек по стороне)
-const DIRT_TEX = 1024;             // разрешение текстуры грязи
+const DIRT_TEX = 2048;             // разрешение текстуры грязи
 const CELL_SIZE = WORLD_SIZE / DIRT_RES;
 const CELL_AREA = CELL_SIZE * CELL_SIZE;
 const CELLS_PER_UNIT = 9;          // 9 ячеек грязи = 1 единица рюкзака
@@ -897,9 +897,6 @@ let dirtRemaining = DIRT_TOTAL;
 let dirtBaseCanvas = null;
 let dirtCanvas = null;
 let dirtCtx = null;
-let maskCanvas = null;
-let maskCtx = null;
-let maskImage = null;
 let dirtTexture = null;
 let dirtMesh = null;
 let dirtGeo = null;
@@ -918,10 +915,10 @@ function buildDirt() {
   bctx.fillRect(0, 0, DIRT_TEX, DIRT_TEX);
 
   const rand = mulberry32(2024);
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 3200; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const r = 6 + rand() * 44;
+    const r = 10 + rand() * 82;
     const g = bctx.createRadialGradient(x, y, 0, x, y, r);
     if (rand() > 0.5) {
       g.addColorStop(0, 'rgba(48,38,26,0.5)');
@@ -937,10 +934,10 @@ function buildDirt() {
   }
 
   // маслянистые пятна
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 96; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const r = 40 + rand() * 120;
+    const r = 70 + rand() * 230;
     const g = bctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, 'rgba(24,19,14,0.32)');
     g.addColorStop(1, 'rgba(24,19,14,0)');
@@ -952,9 +949,9 @@ function buildDirt() {
 
   // трещины
   bctx.lineCap = 'round';
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 200; i++) {
     bctx.strokeStyle = rand() > 0.5 ? 'rgba(26,20,14,0.45)' : 'rgba(120,86,52,0.35)';
-    bctx.lineWidth = 0.8 + rand() * 2;
+    bctx.lineWidth = 1.2 + rand() * 3.4;
     let x = rand() * DIRT_TEX;
     let y = rand() * DIRT_TEX;
     bctx.beginPath();
@@ -968,10 +965,10 @@ function buildDirt() {
   }
 
   // крошка и мелкий мусор
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 16000; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const s = 0.8 + rand() * 2.4;
+    const s = 0.9 + rand() * 3.4;
     const r = rand();
     bctx.fillStyle = r > 0.7 ? 'rgba(38,30,22,0.7)' : r > 0.35 ? 'rgba(120,74,42,0.55)' : 'rgba(160,138,104,0.4)';
     bctx.fillRect(x, y, s, s);
@@ -981,14 +978,14 @@ function buildDirt() {
   dirtCanvas.width = dirtCanvas.height = DIRT_TEX;
   dirtCtx = dirtCanvas.getContext('2d');
 
-  maskCanvas = document.createElement('canvas');
-  maskCanvas.width = maskCanvas.height = DIRT_RES;
-  maskCtx = maskCanvas.getContext('2d');
-  maskImage = maskCtx.createImageData(DIRT_RES, DIRT_RES);
+  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
 
   dirtTexture = new THREE.CanvasTexture(dirtCanvas);
   dirtTexture.colorSpace = THREE.SRGBColorSpace;
   dirtTexture.anisotropy = maxAniso;
+  dirtTexture.wrapS = THREE.RepeatWrapping;
+  dirtTexture.wrapT = THREE.RepeatWrapping;
+  dirtTexture.repeat.set(20, 20);
 
   const mat = new THREE.MeshStandardMaterial({
     map: dirtTexture,
@@ -1107,27 +1104,9 @@ function updateCrust(recomputeNormals) {
   }
 }
 
+/* форма слоя задаётся геометрией, поэтому текстуру грязи перекрашивать не нужно */
 function updateDirtTexture() {
-  const data = maskImage.data;
-  for (let i = 0; i < DIRT_TOTAL; i++) {
-    data[i * 4 + 3] = dirt[i] * 255;
-  }
-  maskCtx.putImageData(maskImage, 0, 0);
-
-  dirtCtx.clearRect(0, 0, DIRT_TEX, DIRT_TEX);
-  dirtCtx.globalCompositeOperation = 'source-over';
-  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
-  dirtCtx.globalCompositeOperation = 'destination-in';
-  dirtCtx.imageSmoothingEnabled = true;
-  dirtCtx.imageSmoothingQuality = 'high';
-  try { dirtCtx.filter = 'blur(3px)'; } catch (_) {}
-  dirtCtx.drawImage(maskCanvas, 0, 0, DIRT_TEX, DIRT_TEX);
-  try { dirtCtx.filter = 'none'; } catch (_) {}
-  dirtCtx.globalCompositeOperation = 'source-over';
-
-  dirtTexture.needsUpdate = true;
   dirtDirty = false;
-
   crustTimer += 1;
   updateCrust(crustTimer % 2 === 0);
 }
