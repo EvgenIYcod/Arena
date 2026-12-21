@@ -31,7 +31,7 @@ function mulberry32(seed) {
 const SAVE_KEY = 'moon-cleanup-save-v4';
 const WORLD_SIZE = 140;
 const DIRT_RES = 384;              // сетка грязи (ячеек по стороне)
-const DIRT_TEX = 1024;             // разрешение текстуры грязи
+const DIRT_TEX = 2048;             // разрешение текстуры грязи
 const CELL_SIZE = WORLD_SIZE / DIRT_RES;
 const CELL_AREA = CELL_SIZE * CELL_SIZE;
 const CELLS_PER_UNIT = 9;          // 9 ячеек грязи = 1 единица рюкзака
@@ -366,7 +366,7 @@ function texFrom(canvas, repeat, srgb) {
 
 /* песок: высоты + альбедо + нормали */
 function makeSandTextures() {
-  const S = 512;
+  const S = 1024;
   const rand = mulberry32(777001);
 
   const hCanvas = makeCanvas(S);
@@ -374,10 +374,10 @@ function makeSandTextures() {
   h.fillStyle = '#808080';
   h.fillRect(0, 0, S, S);
 
-  for (let i = 0; i < 800; i++) {
+  for (let i = 0; i < 2600; i++) {
     const x = rand() * S;
     const y = rand() * S;
-    const r = 8 + rand() * 46;
+    const r = 10 + rand() * 88;
     const v = rand() > 0.5 ? 235 : 24;
     const g = h.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, `rgba(${v},${v},${v},${0.05 + rand() * 0.16})`);
@@ -388,17 +388,17 @@ function makeSandTextures() {
     h.fill();
   }
 
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 6200; i++) {
     const v = 100 + Math.floor(rand() * 120);
     h.fillStyle = `rgba(${v},${v},${v},0.55)`;
     h.beginPath();
-    h.arc(rand() * S, rand() * S, 0.7 + rand() * 2.1, 0, Math.PI * 2);
+    h.arc(rand() * S, rand() * S, 0.9 + rand() * 3.0, 0, Math.PI * 2);
     h.fill();
   }
 
   // ветровые ряби
   h.globalAlpha = 0.14;
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 54; i++) {
     h.strokeStyle = i % 2 ? '#ffffff' : '#000000';
     h.lineWidth = 1 + rand() * 2.5;
     h.beginPath();
@@ -444,24 +444,24 @@ function makeSandTextures() {
 
   const normalCanvas = heightToNormalCanvas(hCanvas, 2.1);
   return {
-    map: texFrom(aCanvas, 34, true),
-    normalMap: texFrom(normalCanvas, 34, false),
+    map: texFrom(aCanvas, 64, true),
+    normalMap: texFrom(normalCanvas, 64, false),
   };
 }
 
 /* крашеный металл: грязь + ржавчина */
 function makeWornMetalTextures() {
-  const S = 256;
+  const S = 512;
   const rand = mulberry32(99117);
 
   const hCanvas = makeCanvas(S);
   const h = hCanvas.getContext('2d');
   h.fillStyle = '#808080';
   h.fillRect(0, 0, S, S);
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 520; i++) {
     const x = rand() * S;
     const y = rand() * S;
-    const r = 3 + rand() * 26;
+    const r = 5 + rand() * 46;
     const v = rand() > 0.45 ? 230 : 30;
     const g = h.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, `rgba(${v},${v},${v},${0.08 + rand() * 0.3})`);
@@ -473,9 +473,9 @@ function makeWornMetalTextures() {
   }
   // царапины
   h.globalAlpha = 0.35;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 190; i++) {
     h.strokeStyle = rand() > 0.5 ? '#ffffff' : '#000000';
-    h.lineWidth = 0.6 + rand() * 1.4;
+    h.lineWidth = 0.7 + rand() * 1.8;
     const x = rand() * S;
     const y = rand() * S;
     const a = rand() * Math.PI;
@@ -897,9 +897,6 @@ let dirtRemaining = DIRT_TOTAL;
 let dirtBaseCanvas = null;
 let dirtCanvas = null;
 let dirtCtx = null;
-let maskCanvas = null;
-let maskCtx = null;
-let maskImage = null;
 let dirtTexture = null;
 let dirtMesh = null;
 let dirtGeo = null;
@@ -918,10 +915,10 @@ function buildDirt() {
   bctx.fillRect(0, 0, DIRT_TEX, DIRT_TEX);
 
   const rand = mulberry32(2024);
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 3200; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const r = 6 + rand() * 44;
+    const r = 10 + rand() * 82;
     const g = bctx.createRadialGradient(x, y, 0, x, y, r);
     if (rand() > 0.5) {
       g.addColorStop(0, 'rgba(48,38,26,0.5)');
@@ -937,10 +934,10 @@ function buildDirt() {
   }
 
   // маслянистые пятна
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 96; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const r = 40 + rand() * 120;
+    const r = 70 + rand() * 230;
     const g = bctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, 'rgba(24,19,14,0.32)');
     g.addColorStop(1, 'rgba(24,19,14,0)');
@@ -952,9 +949,9 @@ function buildDirt() {
 
   // трещины
   bctx.lineCap = 'round';
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 200; i++) {
     bctx.strokeStyle = rand() > 0.5 ? 'rgba(26,20,14,0.45)' : 'rgba(120,86,52,0.35)';
-    bctx.lineWidth = 0.8 + rand() * 2;
+    bctx.lineWidth = 1.2 + rand() * 3.4;
     let x = rand() * DIRT_TEX;
     let y = rand() * DIRT_TEX;
     bctx.beginPath();
@@ -968,10 +965,10 @@ function buildDirt() {
   }
 
   // крошка и мелкий мусор
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 16000; i++) {
     const x = rand() * DIRT_TEX;
     const y = rand() * DIRT_TEX;
-    const s = 0.8 + rand() * 2.4;
+    const s = 0.9 + rand() * 3.4;
     const r = rand();
     bctx.fillStyle = r > 0.7 ? 'rgba(38,30,22,0.7)' : r > 0.35 ? 'rgba(120,74,42,0.55)' : 'rgba(160,138,104,0.4)';
     bctx.fillRect(x, y, s, s);
@@ -981,27 +978,26 @@ function buildDirt() {
   dirtCanvas.width = dirtCanvas.height = DIRT_TEX;
   dirtCtx = dirtCanvas.getContext('2d');
 
-  maskCanvas = document.createElement('canvas');
-  maskCanvas.width = maskCanvas.height = DIRT_RES;
-  maskCtx = maskCanvas.getContext('2d');
-  maskImage = maskCtx.createImageData(DIRT_RES, DIRT_RES);
+  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
 
   dirtTexture = new THREE.CanvasTexture(dirtCanvas);
   dirtTexture.colorSpace = THREE.SRGBColorSpace;
-  dirtTexture.anisotropy = 4;
+  dirtTexture.anisotropy = maxAniso;
+  dirtTexture.wrapS = THREE.RepeatWrapping;
+  dirtTexture.wrapT = THREE.RepeatWrapping;
+  dirtTexture.repeat.set(20, 20);
 
   const mat = new THREE.MeshStandardMaterial({
     map: dirtTexture,
     normalMap: TEX.sand ? TEX.sand.normalMap : null,
     normalScale: new THREE.Vector2(0.7, 0.7),
     vertexColors: true,
-    transparent: true,
     roughness: 0.98,
     metalness: 0,
-    depthWrite: false,
+    side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   // отдельная сетка под грязь: своё разрешение, чтобы уступ корки читался
@@ -1029,11 +1025,7 @@ function buildDirt() {
   dirtMesh = new THREE.Mesh(dirtGeo, mat);
   dirtMesh.receiveShadow = true;
   // тень от корки: только там, где реально есть грязь
-  const depthMat = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: dirtTexture,
-    alphaTest: 0.5,
-  });
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   dirtMesh.customDepthMaterial = depthMat;
   dirtMesh.castShadow = true;
   dirtMesh.renderOrder = 1;
@@ -1083,12 +1075,26 @@ function updateCrust(recomputeNormals) {
     const s = e * e * (3 - 2 * e);          // 0 — чисто, 1 — целая корка
     const rim = s * (1 - s) * 4;            // максимум на кромке слоя
     // рваный обрыв по краю слоя
-    arr[o + 1] = crustBaseY[i] + s * CRUST + rim * crustNoise[i];
-    // затемнение стенки слоя — видно даже без тени
-    const shade = 1 - rim * 0.55 - s * 0.05;
+    // чистая часть опускается под песок и не видна вовсе
+    arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.14 + rim * crustNoise[i];
+    const shade = 1 - rim * 0.18 - s * 0.03;
     col[o] = shade;
     col[o + 1] = shade;
     col[o + 2] = shade;
+  }
+  // второй проход: у крутых стенок убираем растянутую текстуру — сплошная тёмная земля
+  const stride = CRUST_SEGS + 1;
+  for (let i = 0; i < pos.count; i++) {
+    const o = i * 3;
+    const y = arr[o + 1];
+    let dy = 0;
+    if (i % stride > 0) dy = Math.abs(y - arr[o - 2]);
+    if (i >= stride) dy = Math.max(dy, Math.abs(y - arr[o - 3 * stride + 1]));
+    if (dy < 0.025) continue;
+    const w = clamp((dy - 0.025) / 0.09, 0, 1);
+    col[o] *= 1 - w * 0.8;
+    col[o + 1] *= 1 - w * 0.85;
+    col[o + 2] *= 1 - w * 0.9;
   }
   pos.needsUpdate = true;
   dirtGeo.attributes.color.needsUpdate = true;
@@ -1098,27 +1104,9 @@ function updateCrust(recomputeNormals) {
   }
 }
 
+/* форма слоя задаётся геометрией, поэтому текстуру грязи перекрашивать не нужно */
 function updateDirtTexture() {
-  const data = maskImage.data;
-  for (let i = 0; i < DIRT_TOTAL; i++) {
-    data[i * 4 + 3] = dirt[i] * 255;
-  }
-  maskCtx.putImageData(maskImage, 0, 0);
-
-  dirtCtx.clearRect(0, 0, DIRT_TEX, DIRT_TEX);
-  dirtCtx.globalCompositeOperation = 'source-over';
-  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
-  dirtCtx.globalCompositeOperation = 'destination-in';
-  dirtCtx.imageSmoothingEnabled = true;
-  dirtCtx.imageSmoothingQuality = 'high';
-  try { dirtCtx.filter = 'blur(3px)'; } catch (_) {}
-  dirtCtx.drawImage(maskCanvas, 0, 0, DIRT_TEX, DIRT_TEX);
-  try { dirtCtx.filter = 'none'; } catch (_) {}
-  dirtCtx.globalCompositeOperation = 'source-over';
-
-  dirtTexture.needsUpdate = true;
   dirtDirty = false;
-
   crustTimer += 1;
   updateCrust(crustTimer % 2 === 0);
 }
@@ -1600,7 +1588,7 @@ function makeBrushModel() {
   const brass = PT.brass();
   const rubber = PT.rubber();
 
-  // рукоять: точёный профиль с утолщением под ладонь
+  // рукоять: кисть держит её у нуля координат, головка уходит вперёд
   const handle = new THREE.Mesh(
     latheZ([
       [0.0006, 0.0],
@@ -1608,70 +1596,70 @@ function makeBrushModel() {
       [0.036, 0.018],
       [0.041, 0.05],
       [0.0425, 0.085],
-      [0.040, 0.125],
-      [0.0365, 0.165],
-      [0.036, 0.205],
-      [0.039, 0.245],
-      [0.042, 0.285],
-      [0.040, 0.315],
-      [0.033, 0.338],
-      [0.0006, 0.344],
+      [0.040, 0.12],
+      [0.0365, 0.155],
+      [0.036, 0.19],
+      [0.039, 0.222],
+      [0.041, 0.255],
+      [0.038, 0.285],
+      [0.031, 0.303],
+      [0.0006, 0.31],
     ], 30),
     shell
   );
-  handle.position.z = 0.012;
+  handle.position.z = -0.19;
   g.add(handle);
 
   // резиновые кольца хвата
   for (let i = 0; i < 6; i++) {
     const t = i / 5;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0398 - Math.abs(t - 0.5) * 0.012, 0.0038, 8, 26), rubber);
-    ring.position.z = 0.08 + t * 0.19;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0402 - Math.abs(t - 0.5) * 0.013, 0.0038, 8, 26), rubber);
+    ring.position.z = -0.125 + t * 0.2;
     g.add(ring);
   }
 
   // латунный хомут
-  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.049, 0.0455, 0.05, 32, 1), brass);
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.0465, 0.055, 32, 1), brass);
   ferrule.rotation.x = Math.PI / 2;
-  ferrule.position.z = -0.006;
+  ferrule.position.z = -0.215;
   g.add(ferrule);
 
-  const ferruleLip = new THREE.Mesh(new THREE.TorusGeometry(0.0492, 0.0038, 10, 32), metal);
-  ferruleLip.position.z = 0.018;
+  const ferruleLip = new THREE.Mesh(new THREE.TorusGeometry(0.0502, 0.0038, 10, 32), metal);
+  ferruleLip.position.z = -0.188;
   g.add(ferruleLip);
 
-  const ferruleRing = new THREE.Mesh(new THREE.TorusGeometry(0.0472, 0.0042, 10, 32), metal);
-  ferruleRing.position.z = -0.03;
+  const ferruleRing = new THREE.Mesh(new THREE.TorusGeometry(0.0478, 0.0042, 10, 32), metal);
+  ferruleRing.position.z = -0.242;
   g.add(ferruleRing);
 
   // плита головки
-  const head = new THREE.Mesh(new RoundedBoxGeometry(0.132, 0.05, 0.088, 4, 0.016), shell);
-  head.position.set(0, -0.022, -0.06);
+  const head = new THREE.Mesh(new RoundedBoxGeometry(0.148, 0.052, 0.112, 4, 0.017), shell);
+  head.position.set(0, -0.018, -0.3);
   g.add(head);
 
-  const base = new THREE.Mesh(new RoundedBoxGeometry(0.116, 0.012, 0.074, 2, 0.005), rubber);
-  base.position.set(0, -0.05, -0.06);
+  const base = new THREE.Mesh(new RoundedBoxGeometry(0.128, 0.013, 0.094, 2, 0.005), rubber);
+  base.position.set(0, -0.048, -0.3);
   g.add(base);
 
   // винтики крепления
-  for (const sx of [-0.042, 0.042]) {
-    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0078, 0.004, 12), metal);
+  for (const sx of [-0.046, 0.046]) {
+    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.004, 12), metal);
     screw.rotation.x = Math.PI / 2;
-    screw.position.set(sx, 0.003, -0.028);
+    screw.position.set(sx, 0.008, -0.253);
     g.add(screw);
     const slot = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.0016, 0.0018), rubber);
-    slot.position.set(sx, 0.003, -0.0305);
+    slot.position.set(sx, 0.008, -0.2555);
     g.add(slot);
   }
 
   // светодиодная полоска на головке
-  const led = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.005, 0.008), PT.accent());
-  led.position.set(0, 0.004, -0.07);
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.005, 0.009), PT.accent());
+  led.position.set(0, 0.01, -0.3);
   g.add(led);
 
-  // щетина: инстансы тонких ворсинок, расходящихся от центра
+  // щетина
   const COUNT = 560;
-  const bGeo = new THREE.CylinderGeometry(0.0040, 0.0025, 1, 5, 1, false);
+  const bGeo = new THREE.CylinderGeometry(0.0042, 0.0026, 1, 5, 1, false);
   bGeo.translate(0, -0.5, 0);
   const bMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -1694,13 +1682,9 @@ function makeBrushModel() {
       uz = brand() * 2 - 1;
     } while (Math.pow(Math.abs(ux), 3) + Math.pow(Math.abs(uz), 3) > 1);
     const edge = Math.min(1, Math.hypot(ux, uz) * 1.1);
-    const len = 0.052 + (1 - edge) * 0.032 + brand() * 0.014;
-    dummy.position.set(ux * 0.053, -0.05, -0.06 + uz * 0.033);
-    dummy.rotation.set(
-      uz * 0.26 * (0.5 + brand()),
-      brand() * 6.283,
-      -ux * 0.26 * (0.5 + brand())
-    );
+    const len = 0.052 + (1 - edge) * 0.034 + brand() * 0.014;
+    dummy.position.set(ux * 0.058, -0.05, -0.3 + uz * 0.04);
+    dummy.rotation.set(uz * 0.26 * (0.5 + brand()), brand() * 6.283, -ux * 0.26 * (0.5 + brand()));
     dummy.scale.set(0.9 + brand() * 0.3, len, 0.9 + brand() * 0.3);
     dummy.updateMatrix();
     bristles.setMatrixAt(i, dummy.matrix);
@@ -1714,6 +1698,7 @@ function makeBrushModel() {
   return g;
 }
 
+/* корпус машины всегда сверху и спереди от кисти: origin = точка хвата */
 function makeVacuumModel() {
   const g = new THREE.Group();
   const shell = PT.plastic(0x4b5149);
@@ -1721,51 +1706,51 @@ function makeVacuumModel() {
   const rubber = PT.rubber();
   const accent = PT.accent();
 
-  // корпус
   const body = new THREE.Mesh(
     latheZ([
       [0.0006, 0.0],
-      [0.05, 0.004],
-      [0.085, 0.028],
-      [0.093, 0.085],
-      [0.089, 0.16],
-      [0.074, 0.222],
-      [0.052, 0.258],
-      [0.0006, 0.264],
+      [0.048, 0.004],
+      [0.075, 0.026],
+      [0.082, 0.07],
+      [0.078, 0.14],
+      [0.064, 0.19],
+      [0.044, 0.218],
+      [0.0006, 0.222],
     ], 30),
     shell
   );
-  body.position.z = 0.03;
+  body.rotation.y = Math.PI;
+  body.position.set(0, 0.078, -0.02);
   g.add(body);
 
-  // раструб
   const bellProfile = [];
   for (let i = 0; i <= 14; i++) {
     const t = i / 14;
-    bellProfile.push([0.075 + Math.pow(t, 1.7) * 0.085, t * 0.2]);
+    bellProfile.push([0.072 + Math.pow(t, 1.7) * 0.078, t * 0.15]);
   }
   const bell = new THREE.Mesh(latheZ(bellProfile, 40), metal);
-  bell.position.z = 0.03;
+  bell.rotation.y = Math.PI;
+  bell.position.set(0, 0.078, -0.235);
   g.add(bell);
 
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.161, 0.014, 12, 44), metal);
-  lip.position.z = -0.171;
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.149, 0.013, 12, 44), metal);
+  lip.position.set(0, 0.078, -0.385);
   g.add(lip);
 
-  // кольца подсветки
-  for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(0.086 + i * 0.011, 0.0075, 8, 34), accent);
-    r.position.z = 0.055 - i * 0.055;
-    toolRings.push(r);
-    g.add(r);
-  }
-
-  // предохранительная решётка в раструбе
+  // решётка в раструбе
   for (let i = 0; i < 5; i++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.17, 0.005), metal);
-    bar.position.z = -0.09;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.155, 0.005), metal);
+    bar.position.set(0, 0.078, -0.3);
     bar.rotation.z = (i / 5) * Math.PI;
     g.add(bar);
+  }
+
+  // кольца подсветки на раструбе
+  for (let i = 0; i < 3; i++) {
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.079 + i * 0.019, 0.0062, 8, 34), accent);
+    r.position.set(0, 0.078, -0.25 - i * 0.05);
+    toolRings.push(r);
+    g.add(r);
   }
 
   // прозрачный контейнер с мусором
@@ -1774,42 +1759,42 @@ function makeVacuumModel() {
     roughness: 0.12,
     metalness: 0,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.3,
     transmission: 0.55,
     thickness: 0.03,
     envMapIntensity: 1.4,
   });
-  const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.15, 24, 1, true), canisterMat);
+  const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.13, 24, 1, true), canisterMat);
   canister.rotation.x = Math.PI / 2;
-  canister.position.set(0.115, 0.0, 0.1);
+  canister.position.set(0.082, 0.09, -0.1);
   g.add(canister);
-  const crustFill = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.05, 0.05, 0.08, 20),
-    new THREE.MeshStandardMaterial({ color: 0x5a4630, roughness: 0.95, metalness: 0.05 })
+  const dustFill = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.046, 0.046, 0.07, 20),
+    new THREE.MeshStandardMaterial({ color: 0x53412d, roughness: 0.95, metalness: 0.05 })
   );
-  crustFill.rotation.x = Math.PI / 2;
-  crustFill.position.set(0.115, 0.0, 0.13);
-  g.add(crustFill);
+  dustFill.rotation.x = Math.PI / 2;
+  dustFill.position.set(0.082, 0.09, -0.085);
+  g.add(dustFill);
 
-  // рукоять
-  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.062, 0.2, 0.075, 4, 0.028), rubber);
-  handle.position.set(0, -0.155, 0.11);
-  handle.rotation.x = 0.18;
+  // рукоять под кисть
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.054, 0.15, 0.066, 4, 0.026), rubber);
+  handle.position.set(0, -0.035, 0.015);
+  handle.rotation.x = 0.14;
   g.add(handle);
 
-  // гофра-шланг
+  // гофрошланг
   const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.01, 0.28),
-    new THREE.Vector3(0.02, -0.06, 0.34),
-    new THREE.Vector3(0.07, -0.15, 0.35),
-    new THREE.Vector3(0.14, -0.24, 0.28),
+    new THREE.Vector3(0, 0.14, -0.02),
+    new THREE.Vector3(0.03, 0.13, 0.12),
+    new THREE.Vector3(0.09, 0.02, 0.2),
+    new THREE.Vector3(0.14, -0.12, 0.16),
   ]);
-  const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.019, 9, false), rubber);
+  const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.018, 9, false), rubber);
   g.add(hose);
   const tan = new THREE.Vector3();
-  for (let i = 0; i <= 13; i++) {
-    const t = i / 13;
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0042, 6, 14), rubber);
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12;
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.004, 6, 14), rubber);
     rib.position.copy(curve.getPointAt(t));
     tan.copy(curve.getTangentAt(t));
     rib.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan);
@@ -1818,8 +1803,8 @@ function makeVacuumModel() {
 
   // вентиляционные прорези сверху
   for (let i = 0; i < 5; i++) {
-    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.006, 0.008), rubber);
-    vent.position.set(0, 0.088, 0.09 + i * 0.028);
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.006, 0.007), rubber);
+    vent.position.set(0, 0.155, -0.055 - i * 0.026);
     g.add(vent);
   }
 
@@ -1833,46 +1818,50 @@ function makePlasmaModel() {
   const rubber = PT.rubber();
   const accent = PT.accent();
 
-  // корпус
   const body = new THREE.Mesh(
     latheZ([
       [0.0006, 0.0],
-      [0.05, 0.004],
-      [0.088, 0.02],
-      [0.097, 0.06],
-      [0.094, 0.14],
-      [0.082, 0.2],
-      [0.06, 0.238],
-      [0.0006, 0.244],
+      [0.046, 0.004],
+      [0.08, 0.02],
+      [0.088, 0.055],
+      [0.085, 0.13],
+      [0.074, 0.185],
+      [0.055, 0.218],
+      [0.0006, 0.224],
     ], 30),
     shell
   );
-  body.position.z = 0.03;
+  body.rotation.y = Math.PI;
+  body.position.set(0, 0.075, -0.05);
   g.add(body);
 
   // радиатор
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.026, 0.12), metal);
-    fin.position.set(Math.cos(a) * 0.099, Math.sin(a) * 0.099, 0.115);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.024, 0.11), metal);
+    fin.position.set(Math.cos(a) * 0.09, 0.075 + Math.sin(a) * 0.09, -0.16);
     fin.rotation.z = a - Math.PI / 2;
     g.add(fin);
   }
 
   // кожух излучателя
-  const shroud = new THREE.Mesh(latheZ([
-    [0.0006, 0.0],
-    [0.042, 0.004],
-    [0.07, 0.02],
-    [0.086, 0.055],
-    [0.086, 0.07],
-  ], 28), metal);
-  shroud.position.z = 0.0;
+  const shroud = new THREE.Mesh(
+    latheZ([
+      [0.0006, 0.0],
+      [0.04, 0.004],
+      [0.066, 0.018],
+      [0.08, 0.05],
+      [0.079, 0.07],
+    ], 28),
+    metal
+  );
+  shroud.rotation.y = Math.PI;
+  shroud.position.set(0, 0.075, -0.265);
   g.add(shroud);
 
   // стеклянная камера с плазмой
   const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.038, 0.03, 0.13, 20, 1, false),
+    new THREE.CylinderGeometry(0.036, 0.028, 0.12, 20, 1, false),
     new THREE.MeshPhysicalMaterial({
       color: 0x2a1608,
       emissive: 0xffb35c,
@@ -1885,44 +1874,44 @@ function makePlasmaModel() {
     })
   );
   core.rotation.x = Math.PI / 2;
-  core.position.z = -0.1;
+  core.position.set(0, 0.075, -0.315);
   g.add(core);
 
-  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.093, 0.013, 10, 40), accent);
-  coil.position.z = 0.05;
+  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.012, 10, 40), accent);
+  coil.position.set(0, 0.075, -0.09);
   toolRings.push(coil);
   g.add(coil);
 
-  const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.01, 10, 40), accent);
-  coil2.position.z = 0.17;
+  const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.009, 10, 40), accent);
+  coil2.position.set(0, 0.075, -0.215);
   toolRings.push(coil2);
   g.add(coil2);
 
   // три эмиттера
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.4;
-    const prong = new THREE.Mesh(new RoundedBoxGeometry(0.021, 0.021, 0.17, 2, 0.009), metal);
-    prong.position.set(Math.cos(a) * 0.062, Math.sin(a) * 0.062, -0.16);
+    const prong = new THREE.Mesh(new RoundedBoxGeometry(0.019, 0.019, 0.16, 2, 0.008), metal);
+    prong.position.set(Math.cos(a) * 0.056, 0.075 + Math.sin(a) * 0.056, -0.36);
     prong.rotation.z = a;
     g.add(prong);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), accent);
-    tip.position.set(Math.cos(a) * 0.062, Math.sin(a) * 0.062, -0.245);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), accent);
+    tip.position.set(Math.cos(a) * 0.056, 0.075 + Math.sin(a) * 0.056, -0.44);
     g.add(tip);
   }
 
-  // рукоять вниз
-  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.058, 0.19, 0.07, 4, 0.026), rubber);
-  grip.position.set(0, -0.135, 0.13);
+  // рукоять под кисть
+  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.052, 0.145, 0.064, 4, 0.024), rubber);
+  grip.position.set(0, -0.035, 0.02);
   grip.rotation.x = 0.14;
   g.add(grip);
 
   // манометр
-  const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 18), metal);
+  const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.011, 18), metal);
   gauge.rotation.x = Math.PI / 2;
-  gauge.position.set(0.0, 0.088, 0.09);
+  gauge.position.set(0, 0.155, -0.06);
   g.add(gauge);
-  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.018, 0.002), accent);
-  needle.position.set(0.0, 0.092, 0.083);
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.0022, 0.016, 0.002), accent);
+  needle.position.set(0, 0.159, -0.067);
   needle.rotation.z = 0.7;
   g.add(needle);
 
@@ -1931,7 +1920,7 @@ function makePlasmaModel() {
 
 function buildTool() {
   toolGroup = new THREE.Group();
-  toolGroup.position.set(0.38, -0.34, -0.62);
+  toolGroup.position.copy(TOOL_BASE);
 
   const lamp = new THREE.PointLight(0xffc98a, 1.4, 18, 2);
   lamp.position.set(0, 0, -0.45);
@@ -1995,18 +1984,18 @@ function makeArm(shoulder, grip, thick) {
   return g;
 }
 
-const TOOL_BASE = new THREE.Vector3(0.38, -0.34, -0.62);
+const TOOL_BASE = new THREE.Vector3(0.36, -0.26, -0.6);
 
 function buildArms() {
   armsGroup = new THREE.Group();
 
   // правая рука держит инструмент — её двигаем вместе с ним
   armRight = new THREE.Group();
-  armRight.add(makeArm(new THREE.Vector3(0.6, -0.8, 0.02), new THREE.Vector3(0.34, -0.34, -0.64), 0.15));
+  armRight.add(makeArm(new THREE.Vector3(0.66, -0.72, 0.1), new THREE.Vector3(0.35, -0.27, -0.585), 0.12));
 
   // левая — свободна, только дышит
   armLeft = new THREE.Group();
-  armLeft.add(makeArm(new THREE.Vector3(-0.64, -0.9, 0.04), new THREE.Vector3(-0.22, -0.5, -0.6), 0.15));
+  armLeft.add(makeArm(new THREE.Vector3(-0.68, -0.86, 0.06), new THREE.Vector3(-0.24, -0.52, -0.58), 0.12));
 
   armsGroup.add(armRight);
   armsGroup.add(armLeft);
@@ -2136,7 +2125,7 @@ function buildToolFx() {
 
 function updateToolFx(dt, hit, cleaning) {
   camera.updateMatrixWorld();
-  nozzleWorld.set(0.3, -0.26, -1.0).applyMatrix4(camera.matrixWorld);
+  nozzleWorld.set(0.36, -0.18, -1.0).applyMatrix4(camera.matrixWorld);
   const tier = toolTier();
   let beamOn = false;
   let coneOn = false;
@@ -3518,7 +3507,7 @@ document.getElementById('btn-close-shop').addEventListener('click', () => toggle
 
 /* ---------------- инициализация ---------------- */
 try {
-  maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 } catch (_) {}
 try {
   TEX.sand = makeSandTextures();
