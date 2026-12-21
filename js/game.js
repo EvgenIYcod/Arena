@@ -1800,8 +1800,17 @@ function animate() {
     save();
   }
 
-  if (composer) composer.render();
-  else renderer.render(scene, camera);
+  if (composer) {
+    try {
+      composer.render();
+    } catch (err) {
+      // если пост-обработка не завелась — рисуем напрямую
+      composer = null;
+      renderer.render(scene, camera);
+    }
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 /* ---------------- события ---------------- */
