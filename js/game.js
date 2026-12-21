@@ -827,6 +827,8 @@ function progressPercent() {
 function save() {
   const data = {
     money: Math.round(state.money),
+    bagDust: Math.round(state.bagDust * 100) / 100,
+    bagGarbage: Math.round(state.bagGarbage * 100) / 100,
     upgrades: { ...state.upgrades },
     dust: dustPatches.map((p) => Math.round((p.alive ? p.amount : 0) * 100) / 100),
     garbage: garbageItems.map((g) => (g.alive ? 0 : 1)),
@@ -847,6 +849,8 @@ function load() {
   if (!data) return false;
 
   state.money = Number(data.money) || 0;
+  state.bagDust = clamp(Number(data.bagDust) || 0, 0, 10000);
+  state.bagGarbage = clamp(Number(data.bagGarbage) || 0, 0, 10000);
   if (data.upgrades) {
     for (const u of UPGRADES) {
       const lvl = Number(data.upgrades[u.id]);
@@ -873,6 +877,12 @@ function load() {
         g.mesh.visible = false;
       }
     });
+  }
+  const cap = capacity();
+  if (state.bagDust + state.bagGarbage > cap) {
+    const k = cap / (state.bagDust + state.bagGarbage);
+    state.bagDust *= k;
+    state.bagGarbage *= k;
   }
   state.finished = !!data.finished;
   return true;
