@@ -126,7 +126,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
 scene.fog = null;
@@ -153,37 +153,93 @@ try {
   composer = null;
 }
 
-/* ---------------- окружение ---------------- */
-try {
+/* ---------------- окружение: небо как источник отражений (IBL) ---------------- */
+function buildEnvironment() {
+  const envScene = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(40, 36, 22);
+  const pos = geo.attributes.position;
+  const colors = [];
+  const cHorizon = new THREE.Color(0xe4cba4);
+  const cZenith = new THREE.Color(0x8b8aa0);
+  const cGround = new THREE.Color(0x6d5436);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i) / 40;
+    if (t >= 0) tmp.copy(cHorizon).lerp(cZenith, Math.pow(t, 0.75));
+    else tmp.copy(cHorizon).lerp(cGround, Math.min(1, -t * 2.4));
+    colors.push(tmp.r, tmp.g, tmp.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  envScene.add(
+    new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }))
+  );
+
+  // солнечный диск — даёт яркий блик на металле
+  const disc = new THREE.Mesh(
+    new THREE.SphereGeometry(3.4, 20, 14),
+    new THREE.MeshBasicMaterial({ color: 0xfff6e4 })
+  );
+  disc.position.copy(new THREE.Vector3(0.55, 0.62, 0.36).normalize().multiplyScalar(30));
+  envScene.add(disc);
+
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envRT = pmrem.fromScene(new RoomEnvironment(), 0.06);
-  scene.environment = envRT.texture;
-  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.16;
+  const rt = pmrem.fromScene(envScene, 0.02);
+  scene.environment = rt.texture;
+  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.62;
   pmrem.dispose();
-} catch (_) {}
+
+  geo.dispose();
+  disc.geometry.dispose();
+}
+
+try {
+  buildEnvironment();
+} catch (_) {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.06);
+    scene.environment = envRT.texture;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 0.2;
+    pmrem.dispose();
+  } catch (_) {}
+}
 
 /* ---------------- свет ---------------- */
 const sun = new THREE.DirectionalLight(0xffd9a4, 3.4);
 sun.position.set(52, 72, 34);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 260;
-sun.shadow.camera.left = -70;
-sun.shadow.camera.right = 70;
-sun.shadow.camera.top = 70;
-sun.shadow.camera.bottom = -70;
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.035;
+sun.shadow.camera.far = 200;
+sun.shadow.camera.left = -26;
+sun.shadow.camera.right = 26;
+sun.shadow.camera.top = 26;
+sun.shadow.camera.bottom = -26;
+sun.shadow.bias = -0.00022;
+sun.shadow.normalBias = 0.028;
 scene.add(sun);
 scene.add(sun.target);
+
+const SUN_OFFSET = new THREE.Vector3(52, 72, 34);
+const sunFocus = new THREE.Vector3();
+
+/* теневая камера едет за игроком (с привязкой к сетке — чтобы тень не «плыла») */
+function updateSun() {
+  const sx = Math.round(player.pos.x / 0.5) * 0.5;
+  const sz = Math.round(player.pos.z / 0.5) * 0.5;
+  const sy = heightAt(sx, sz);
+  sunFocus.set(sx, sy, sz);
+  sun.target.position.copy(sunFocus);
+  sun.position.copy(sunFocus).add(SUN_OFFSET);
+  sun.target.updateMatrixWorld();
+}
 
 const rimLight = new THREE.DirectionalLight(0xffb877, 0.55);
 rimLight.position.set(-50, 35, -60);
 scene.add(rimLight);
 
-scene.add(new THREE.HemisphereLight(0xf0d6b0, 0x4a3a2c, 1.05));
-scene.add(new THREE.AmbientLight(0xffe8cc, 0.2));
+scene.add(new THREE.HemisphereLight(0xf0d6b0, 0x4a3a2c, 0.72));
+scene.add(new THREE.AmbientLight(0xffe8cc, 0.12));
 
 /* ---------------- небо ---------------- */
 function makeGlowTexture(inner, outer) {
@@ -1479,17 +1535,45 @@ let brushDisc = null;
 
 const PT = {
   metal: () => new THREE.MeshStandardMaterial({
-    color: 0xc6c0b4,
-    roughness: 0.45,
-    metalness: 0.8,
+    color: 0xbfb8aa,
+    roughness: 0.4,
+    metalness: 0.88,
+    envMapIntensity: 1.35,
     normalMap: TEX.metal ? TEX.metal.normalMap : null,
     roughnessMap: TEX.metal ? TEX.metal.roughnessMap : null,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+  }),
+  brass: () => new THREE.MeshStandardMaterial({
+    color: 0xc99a55,
+    roughness: 0.34,
+    metalness: 0.95,
+    envMapIntensity: 1.5,
+    normalMap: TEX.metal ? TEX.metal.normalMap : null,
+    roughnessMap: TEX.metal ? TEX.metal.roughnessMap : null,
+    normalScale: new THREE.Vector2(0.5, 0.5),
   }),
   dark: () => new THREE.MeshStandardMaterial({
     color: 0x3a352d,
-    roughness: 0.7,
-    metalness: 0.45,
+    roughness: 0.62,
+    metalness: 0.5,
+    envMapIntensity: 0.9,
     normalMap: TEX.metal ? TEX.metal.normalMap : null,
+  }),
+  rubber: () => new THREE.MeshStandardMaterial({
+    color: 0x1c1a17,
+    roughness: 0.96,
+    metalness: 0.04,
+    envMapIntensity: 0.45,
+    normalMap: TEX.metal ? TEX.metal.normalMap : null,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+  }),
+  plastic: (color) => new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.44,
+    metalness: 0.15,
+    envMapIntensity: 1.1,
+    normalMap: TEX.metal ? TEX.metal.normalMap : null,
+    normalScale: new THREE.Vector2(0.45, 0.45),
   }),
   accent: () =>
     new THREE.MeshStandardMaterial({
@@ -1501,125 +1585,346 @@ const PT = {
     }),
 };
 
+function latheZ(profile, segments = 28) {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(r, 0.0006), y));
+  const geo = new THREE.LatheGeometry(pts, segments);
+  geo.rotateX(Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function makeBrushModel() {
   const g = new THREE.Group();
-  const dark = PT.dark();
+  const shell = PT.plastic(0x424d45);
   const metal = PT.metal();
+  const brass = PT.brass();
+  const rubber = PT.rubber();
 
-  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.055, 0.42, 3, 0.024), dark);
-  handle.rotation.x = 0.35;
-  handle.position.set(0, 0.02, 0.1);
+  // рукоять: точёный профиль с утолщением под ладонь
+  const handle = new THREE.Mesh(
+    latheZ([
+      [0.0006, 0.0],
+      [0.030, 0.004],
+      [0.036, 0.018],
+      [0.041, 0.05],
+      [0.0425, 0.085],
+      [0.040, 0.125],
+      [0.0365, 0.165],
+      [0.036, 0.205],
+      [0.039, 0.245],
+      [0.042, 0.285],
+      [0.040, 0.315],
+      [0.033, 0.338],
+      [0.0006, 0.344],
+    ], 30),
+    shell
+  );
+  handle.position.z = 0.012;
   g.add(handle);
 
-  const head = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.07, 0.24, 4, 0.03), metal);
-  head.position.set(0, -0.05, -0.16);
-  head.rotation.x = 0.12;
-  head.castShadow = true;
-  g.add(head);
-
-  const bristleMat = new THREE.MeshStandardMaterial({ color: 0x3d4a55, roughness: 0.95 });
-  for (let ix = -1.5; ix <= 1.5; ix++) {
-    for (let iz = -1.5; iz <= 1.5; iz++) {
-      const bristle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.008, 0.09, 6), bristleMat);
-      bristle.position.set(ix * 0.055, -0.115, -0.16 + iz * 0.065);
-      g.add(bristle);
-    }
+  // резиновые кольца хвата
+  for (let i = 0; i < 6; i++) {
+    const t = i / 5;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0398 - Math.abs(t - 0.5) * 0.012, 0.0038, 8, 26), rubber);
+    ring.position.z = 0.08 + t * 0.19;
+    g.add(ring);
   }
 
-  const strip = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.015, 0.02, 2, 0.007), PT.accent());
-  strip.position.set(0, -0.015, -0.055);
-  g.add(strip);
+  // латунный хомут
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.049, 0.0455, 0.05, 32, 1), brass);
+  ferrule.rotation.x = Math.PI / 2;
+  ferrule.position.z = -0.006;
+  g.add(ferrule);
+
+  const ferruleLip = new THREE.Mesh(new THREE.TorusGeometry(0.0492, 0.0038, 10, 32), metal);
+  ferruleLip.position.z = 0.018;
+  g.add(ferruleLip);
+
+  const ferruleRing = new THREE.Mesh(new THREE.TorusGeometry(0.0472, 0.0042, 10, 32), metal);
+  ferruleRing.position.z = -0.03;
+  g.add(ferruleRing);
+
+  // плита головки
+  const head = new THREE.Mesh(new RoundedBoxGeometry(0.132, 0.05, 0.088, 4, 0.016), shell);
+  head.position.set(0, -0.022, -0.06);
+  g.add(head);
+
+  const base = new THREE.Mesh(new RoundedBoxGeometry(0.116, 0.012, 0.074, 2, 0.005), rubber);
+  base.position.set(0, -0.05, -0.06);
+  g.add(base);
+
+  // винтики крепления
+  for (const sx of [-0.042, 0.042]) {
+    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0078, 0.004, 12), metal);
+    screw.rotation.x = Math.PI / 2;
+    screw.position.set(sx, 0.003, -0.028);
+    g.add(screw);
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.0016, 0.0018), rubber);
+    slot.position.set(sx, 0.003, -0.0305);
+    g.add(slot);
+  }
+
+  // светодиодная полоска на головке
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.005, 0.008), PT.accent());
+  led.position.set(0, 0.004, -0.07);
+  g.add(led);
+
+  // щетина: инстансы тонких ворсинок, расходящихся от центра
+  const COUNT = 560;
+  const bGeo = new THREE.CylinderGeometry(0.0040, 0.0025, 1, 5, 1, false);
+  bGeo.translate(0, -0.5, 0);
+  const bMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.85,
+    metalness: 0.0,
+    envMapIntensity: 0.55,
+    normalMap: TEX.metal ? TEX.metal.normalMap : null,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+  });
+  const bristles = new THREE.InstancedMesh(bGeo, bMat, COUNT);
+  bristles.frustumCulled = false;
+  const dummy = new THREE.Object3D();
+  const bcol = new THREE.Color();
+  const brand = mulberry32(4242);
+  for (let i = 0; i < COUNT; i++) {
+    let ux;
+    let uz;
+    do {
+      ux = brand() * 2 - 1;
+      uz = brand() * 2 - 1;
+    } while (Math.pow(Math.abs(ux), 3) + Math.pow(Math.abs(uz), 3) > 1);
+    const edge = Math.min(1, Math.hypot(ux, uz) * 1.1);
+    const len = 0.052 + (1 - edge) * 0.032 + brand() * 0.014;
+    dummy.position.set(ux * 0.053, -0.05, -0.06 + uz * 0.033);
+    dummy.rotation.set(
+      uz * 0.26 * (0.5 + brand()),
+      brand() * 6.283,
+      -ux * 0.26 * (0.5 + brand())
+    );
+    dummy.scale.set(0.9 + brand() * 0.3, len, 0.9 + brand() * 0.3);
+    dummy.updateMatrix();
+    bristles.setMatrixAt(i, dummy.matrix);
+    bcol.setHex(0xc9b795).offsetHSL(0, 0, (brand() - 0.5) * 0.2);
+    bristles.setColorAt(i, bcol);
+  }
+  bristles.instanceMatrix.needsUpdate = true;
+  if (bristles.instanceColor) bristles.instanceColor.needsUpdate = true;
+  g.add(bristles);
 
   return g;
 }
 
 function makeVacuumModel() {
   const g = new THREE.Group();
+  const shell = PT.plastic(0x4b5149);
   const metal = PT.metal();
-  const dark = PT.dark();
+  const rubber = PT.rubber();
   const accent = PT.accent();
 
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.32, 12, 28), metal);
-  body.rotation.x = Math.PI / 2;
+  // корпус
+  const body = new THREE.Mesh(
+    latheZ([
+      [0.0006, 0.0],
+      [0.05, 0.004],
+      [0.085, 0.028],
+      [0.093, 0.085],
+      [0.089, 0.16],
+      [0.074, 0.222],
+      [0.052, 0.258],
+      [0.0006, 0.264],
+    ], 30),
+    shell
+  );
+  body.position.z = 0.03;
   g.add(body);
 
+  // раструб
   const bellProfile = [];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    bellProfile.push(new THREE.Vector2(0.1 + Math.pow(t, 1.9) * 0.058, t * 0.19));
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    bellProfile.push([0.075 + Math.pow(t, 1.7) * 0.085, t * 0.2]);
   }
-  const bell = new THREE.Mesh(new THREE.LatheGeometry(bellProfile, 36), metal);
-  bell.rotation.x = -Math.PI / 2;
-  bell.position.z = -0.22;
+  const bell = new THREE.Mesh(latheZ(bellProfile, 40), metal);
+  bell.position.z = 0.03;
   g.add(bell);
 
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.02, 14, 40), metal);
-  lip.position.z = -0.41;
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.161, 0.014, 12, 44), metal);
+  lip.position.z = -0.171;
   g.add(lip);
 
+  // кольца подсветки
   for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(0.103 + i * 0.004, 0.011, 10, 30), accent);
-    r.position.z = -0.12 + i * 0.075;
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.086 + i * 0.011, 0.0075, 8, 34), accent);
+    r.position.z = 0.055 - i * 0.055;
     toolRings.push(r);
     g.add(r);
   }
 
-  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.21, 0.1, 4, 0.032), dark);
-  handle.position.set(0, -0.16, 0.1);
-  handle.rotation.x = 0.2;
+  // предохранительная решётка в раструбе
+  for (let i = 0; i < 5; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.17, 0.005), metal);
+    bar.position.z = -0.09;
+    bar.rotation.z = (i / 5) * Math.PI;
+    g.add(bar);
+  }
+
+  // прозрачный контейнер с мусором
+  const canisterMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd8d2c4,
+    roughness: 0.12,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.32,
+    transmission: 0.55,
+    thickness: 0.03,
+    envMapIntensity: 1.4,
+  });
+  const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.15, 24, 1, true), canisterMat);
+  canister.rotation.x = Math.PI / 2;
+  canister.position.set(0.115, 0.0, 0.1);
+  g.add(canister);
+  const crustFill = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.05, 0.08, 20),
+    new THREE.MeshStandardMaterial({ color: 0x5a4630, roughness: 0.95, metalness: 0.05 })
+  );
+  crustFill.rotation.x = Math.PI / 2;
+  crustFill.position.set(0.115, 0.0, 0.13);
+  g.add(crustFill);
+
+  // рукоять
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.062, 0.2, 0.075, 4, 0.028), rubber);
+  handle.position.set(0, -0.155, 0.11);
+  handle.rotation.x = 0.18;
   g.add(handle);
 
-  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.13, 10, 24), dark);
-  tank.position.set(0.125, -0.02, 0.11);
-  tank.rotation.x = Math.PI / 2;
-  g.add(tank);
+  // гофра-шланг
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.01, 0.28),
+    new THREE.Vector3(0.02, -0.06, 0.34),
+    new THREE.Vector3(0.07, -0.15, 0.35),
+    new THREE.Vector3(0.14, -0.24, 0.28),
+  ]);
+  const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.019, 9, false), rubber);
+  g.add(hose);
+  const tan = new THREE.Vector3();
+  for (let i = 0; i <= 13; i++) {
+    const t = i / 13;
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0042, 6, 14), rubber);
+    rib.position.copy(curve.getPointAt(t));
+    tan.copy(curve.getTangentAt(t));
+    rib.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan);
+    g.add(rib);
+  }
+
+  // вентиляционные прорези сверху
+  for (let i = 0; i < 5; i++) {
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.006, 0.008), rubber);
+    vent.position.set(0, 0.088, 0.09 + i * 0.028);
+    g.add(vent);
+  }
 
   return g;
 }
 
 function makePlasmaModel() {
   const g = new THREE.Group();
+  const shell = PT.plastic(0x3b403c);
   const metal = PT.metal();
-  const dark = PT.dark();
+  const rubber = PT.rubber();
   const accent = PT.accent();
 
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.46, 24), metal);
-  body.rotation.x = Math.PI / 2;
+  // корпус
+  const body = new THREE.Mesh(
+    latheZ([
+      [0.0006, 0.0],
+      [0.05, 0.004],
+      [0.088, 0.02],
+      [0.097, 0.06],
+      [0.094, 0.14],
+      [0.082, 0.2],
+      [0.06, 0.238],
+      [0.0006, 0.244],
+    ], 30),
+    shell
+  );
+  body.position.z = 0.03;
   g.add(body);
 
-  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.028, 12, 36), accent);
-  coil.position.z = -0.06;
+  // радиатор
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.026, 0.12), metal);
+    fin.position.set(Math.cos(a) * 0.099, Math.sin(a) * 0.099, 0.115);
+    fin.rotation.z = a - Math.PI / 2;
+    g.add(fin);
+  }
+
+  // кожух излучателя
+  const shroud = new THREE.Mesh(latheZ([
+    [0.0006, 0.0],
+    [0.042, 0.004],
+    [0.07, 0.02],
+    [0.086, 0.055],
+    [0.086, 0.07],
+  ], 28), metal);
+  shroud.position.z = 0.0;
+  g.add(shroud);
+
+  // стеклянная камера с плазмой
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.038, 0.03, 0.13, 20, 1, false),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x2a1608,
+      emissive: 0xffb35c,
+      emissiveIntensity: 1.4,
+      roughness: 0.1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.85,
+      envMapIntensity: 1.6,
+    })
+  );
+  core.rotation.x = Math.PI / 2;
+  core.position.z = -0.1;
+  g.add(core);
+
+  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.093, 0.013, 10, 40), accent);
+  coil.position.z = 0.05;
   toolRings.push(coil);
   g.add(coil);
 
-  const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.022, 12, 36), accent);
-  coil2.position.z = 0.09;
+  const coil2 = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.01, 10, 40), accent);
+  coil2.position.z = 0.17;
   toolRings.push(coil2);
   g.add(coil2);
 
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(0.075, 20, 16),
-    new THREE.MeshStandardMaterial({
-      color: 0x2a1a08,
-      emissive: 0xffb35c,
-      emissiveIntensity: 0.9,
-      roughness: 0.3,
-    })
-  );
-  core.position.z = -0.24;
-  g.add(core);
-
+  // три эмиттера
   for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const prong = new THREE.Mesh(new RoundedBoxGeometry(0.028, 0.028, 0.2, 2, 0.012), metal);
-    prong.position.set(Math.cos(a) * 0.115, Math.sin(a) * 0.115, -0.28);
+    const a = (i / 3) * Math.PI * 2 + 0.4;
+    const prong = new THREE.Mesh(new RoundedBoxGeometry(0.021, 0.021, 0.17, 2, 0.009), metal);
+    prong.position.set(Math.cos(a) * 0.062, Math.sin(a) * 0.062, -0.16);
     prong.rotation.z = a;
     g.add(prong);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), accent);
+    tip.position.set(Math.cos(a) * 0.062, Math.sin(a) * 0.062, -0.245);
+    g.add(tip);
   }
 
-  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.075, 0.075, 0.18, 4, 0.03), dark);
-  grip.position.set(0, -0.11, 0.13);
+  // рукоять вниз
+  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.058, 0.19, 0.07, 4, 0.026), rubber);
+  grip.position.set(0, -0.135, 0.13);
+  grip.rotation.x = 0.14;
   g.add(grip);
+
+  // манометр
+  const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 18), metal);
+  gauge.rotation.x = Math.PI / 2;
+  gauge.position.set(0.0, 0.088, 0.09);
+  g.add(gauge);
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.018, 0.002), accent);
+  needle.position.set(0.0, 0.092, 0.083);
+  needle.rotation.z = 0.7;
+  g.add(needle);
 
   return g;
 }
@@ -3015,6 +3320,8 @@ function animate() {
   for (let i = 0; i < toolRings.length; i++) {
     toolRings[i].rotation.z += dt * (1.1 + i * 0.35);
   }
+
+  updateSun();
 
   for (const g of garbageItems) {
     if (!g.alive) continue;
