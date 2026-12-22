@@ -243,33 +243,106 @@
   </div>
 </div>
 
-<!-- ======== СТАРТ ======== -->
-<div id="start" class="overlay">
-  <div class="panel">
-    <div class="logo">
-      <svg class="icon logo-icon"><use href="#ic-scrap" /></svg>
-    </div>
-    <h1>СВАЛКА</h1>
-    <p class="tagline">Выжженная пустыня, ржавые бочки и кучи металлолома до горизонта. Ты — рабочий манипулятор, которому досталась смена по расчистке участка. Чисти, сдавай на приёмку, прокачивай инструмент.</p>
+<!-- ======== ГЛАВНОЕ МЕНЮ (кинематографичный старт) ======== -->
+<div id="start" class="cine">
+  <div class="cine-shade"></div>
 
+  <div class="cine-top">
+    <div class="cine-brand"><b>СВАЛКА</b><span>ЛУНА · УЧАСТОК 7</span></div>
+    <button class="cine-btn" id="btn-fullscreen">НА ВЕСЬ ЭКРАН</button>
+  </div>
+
+  <div class="cine-mid">
+    <button class="cine-opt" id="btn-start">
+      <svg class="cine-ic"><use href="#ic-scrap" /></svg>
+      <span class="cine-opt-title" id="start-label">НАЧАТЬ СМЕНУ</span>
+      <span class="cine-opt-sub" id="start-sub">уборка участка</span>
+      <i class="cine-rule"></i>
+    </button>
+
+    <div class="cine-center">
+      <i class="cine-vert"></i>
+      <h1 class="cine-title">СВАЛКА</h1>
+      <div class="cine-line">ЛУННЫЙ ГРУНТ · 64 СЕКТОРА</div>
+      <div class="cine-meta" id="menu-meta">0 кр. · 0 / 64 секторов</div>
+      <i class="cine-vert"></i>
+    </div>
+
+    <button class="cine-opt" id="btn-tools">
+      <svg class="cine-ic"><use href="#ic-vacuum" /></svg>
+      <span class="cine-opt-title">ИНСТРУМЕНТ</span>
+      <span class="cine-opt-sub" id="tools-sub">щётка · ур. 1/3</span>
+      <i class="cine-rule"></i>
+    </button>
+  </div>
+
+  <div class="cine-bottom">
+    <button class="cine-link" id="btn-howto">КАК ИГРАТЬ</button>
+    <button class="cine-link" id="btn-reset">СБРОСИТЬ ПРОГРЕСС</button>
+    <span class="cine-flex"></span>
+    <span class="cine-note">прогресс сохраняется сам · инструмент меняется 1 / 2 / 3</span>
+  </div>
+</div>
+
+<!-- ======== ВЫБОР ИНСТРУМЕНТА ======== -->
+<div id="tools" class="cine hidden">
+  <div class="cine-shade"></div>
+
+  <div class="cine-top">
+    <button class="cine-btn" id="btn-tools-back">НАЗАД</button>
+    <div class="cine-brand"><b>ИНСТРУМЕНТ</b><span>ЧЕМ РАБОТАТЬ</span></div>
+    <span class="cine-note">1 / 2 / 3 в игре</span>
+  </div>
+
+  <div class="cine-head">
+    <p class="cine-p">Новый инструмент открывается в мастерской (<kbd>Tab</kbd>) за кредиты.
+      Грязь снимается тем быстрее, чем выше уровень: у каждого инструмента свои три ступени.</p>
+  </div>
+
+  <div class="tool-deck" id="tool-grid"></div>
+
+  <div class="cine-bottom">
+    <span class="cine-note" id="tools-note">выбери инструмент, чтобы взять его в руку</span>
+    <span class="cine-flex"></span>
+    <span class="cine-note" id="tools-money">0 кр.</span>
+  </div>
+</div>
+
+<!-- ======== КАК ИГРАТЬ ======== -->
+<div id="howto" class="cine hidden">
+  <div class="cine-shade"></div>
+
+  <div class="cine-top">
+    <button class="cine-btn" id="btn-howto-back">НАЗАД</button>
+    <div class="cine-brand"><b>КАК ИГРАТЬ</b><span>СМЕНА НА ЛУНЕ</span></div>
+    <span class="cine-note">&nbsp;</span>
+  </div>
+
+  <div class="cine-head">
+    <p class="cine-p">Зажми <kbd>ЛКМ</kbd> и веди по грязному грунту: грязь уходит в рюкзак.
+      Участок разбит на 64 сектора, за полностью вычищенный дают бонус. Рюкзак полон - неси на приёмку
+      (<kbd>E</kbd>). Кредиты трать в мастерской (<kbd>Tab</kbd>) на инструмент, рюкзак и ботинки.</p>
+  </div>
+
+  <div class="cine-head">
     <div class="controls-grid">
       <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> движение</div>
       <div><kbd>Мышь</kbd> обзор</div>
       <div><kbd>Shift</kbd> бег</div>
       <div><kbd>Space</kbd> прыжок</div>
       <div><kbd>ЛКМ</kbd> убирать / всасывать</div>
+      <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> инструмент</div>
       <div><kbd>E</kbd> сдать мусор на приёмке</div>
       <div><kbd>M</kbd> карта участка</div>
-      <div><kbd>Tab</kbd> магазин улучшений</div>
+      <div><kbd>Tab</kbd> мастерская</div>
+      <div><kbd>Esc</kbd> пауза</div>
     </div>
+  </div>
 
-    <div class="task">
-      <strong>Как играть:</strong> зажми <kbd>ЛКМ</kbd> и веди по грязному полу — грязь уходит в рюкзак. Пол разбит на <b>64 сектора</b>: сектор, в котором стоишь, подсвечен, за полностью вычищенный дают бонус. Когда рюкзак полон, неси на приёмку (<kbd>E</kbd>). В мастерской (<kbd>Tab</kbd>) прокачивай инструмент: <b>Щётка → Пылесос → Плазма-очиститель</b>. Карта участка — <kbd>M</kbd>.
-    </div>
-
-    <button id="btn-start" class="primary">Начать смену</button>
-    <p class="hint-small">Прогресс сохраняется автоматически</p>
-    <button id="btn-reset" class="ghost">Сбросить прогресс и начать заново</button>
+  <div class="cine-bottom">
+    <button class="cine-link" id="btn-howto-play">НАЧАТЬ СМЕНУ</button>
+    <span class="cine-flex"></span>
+    <span class="cine-note">грязь только там, где она видна - пыль летит из-под ног по грязному</span>
   </div>
 </div>
 

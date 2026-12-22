@@ -153,7 +153,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setClearColor(0xa8c6dd); // страховка: если небо не собралось, фон всё равно голубой
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 0.92;
 
 const scene = new THREE.Scene();
 scene.fog = null;
@@ -232,7 +232,7 @@ try {
 }
 
 /* ---------------- свет ---------------- */
-const sun = new THREE.DirectionalLight(0xffc98c, 3.3);
+const sun = new THREE.DirectionalLight(0xffc98c, 2.6);
 sun.position.set(52, 72, 34);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -261,12 +261,12 @@ function updateSun() {
   sun.target.updateMatrixWorld();
 }
 
-const rimLight = new THREE.DirectionalLight(0xffb877, 0.55);
+const rimLight = new THREE.DirectionalLight(0xffb877, 0.4);
 rimLight.position.set(-50, 35, -60);
 scene.add(rimLight);
 
-scene.add(new THREE.HemisphereLight(0xffd9ad, 0x4a3a2c, 0.65));
-scene.add(new THREE.AmbientLight(0xffe8cc, 0.12));
+scene.add(new THREE.HemisphereLight(0xffd9ad, 0x3d2f24, 0.48));
+scene.add(new THREE.AmbientLight(0xffe8cc, 0.09));
 
 /* ---------------- небо ---------------- */
 function makeGlowTexture(inner, outer) {
@@ -291,12 +291,12 @@ let skyDome = null;
 let skySunHalo = null;
 
 const skyUniforms = {
-  uZenith: { value: new THREE.Color(0x2f6ba8) },
-  uHorizon: { value: new THREE.Color(0xc3d6e0) },
-  uGround: { value: new THREE.Color(0x8a6a45) },
+  uZenith: { value: new THREE.Color(0x1d4165) },
+  uHorizon: { value: new THREE.Color(0x9aabb3) },
+  uGround: { value: new THREE.Color(0x5f4a33) },
   uSunDir: { value: new THREE.Vector3(0.3, 0.35, 0.9).normalize() },
   uSunColor: { value: new THREE.Color(0xffe0b0) },
-  uCloud: { value: new THREE.Color(0xf6f3ec) },
+  uCloud: { value: new THREE.Color(0xd9d5cb) },
   uTime: { value: 0 },
 };
 
@@ -512,7 +512,7 @@ async function loadExternalAssets() {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const rt = pmrem.fromEquirectangular(t);
     scene.environment = rt.texture;
-    if ('environmentIntensity' in scene) scene.environmentIntensity = 1.15;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 0.95;
     pmrem.dispose();
 
     // солнце света ставим по азимуту солнца на панораме, высота 28°
@@ -524,7 +524,7 @@ async function loadExternalAssets() {
       Math.sin(el) * D,
       Math.sin(phi) * Math.cos(el) * D
     );
-    sun.intensity = 3.1;
+    sun.intensity = 2.5;
     sun.shadow.normalBias = 0.06;
   } catch (_) {}
 
@@ -4184,6 +4184,7 @@ function animate() {
   const t = clock.elapsedTime;
 
   try {
+  if (!running) player.yaw += dt * 0.035;
   updatePlayer(dt);
   updateCleaning(dt);
   updatePools(dt, nozzleWorld);
@@ -4406,6 +4407,10 @@ window.addEventListener('beforeunload', save);
 function startGame() {
   ensureAudio();
   startScreen.classList.add('hidden');
+  const _tools = document.getElementById('tools');
+  const _howto = document.getElementById('howto');
+  if (_tools) _tools.classList.add('hidden');
+  if (_howto) _howto.classList.add('hidden');
   bigmapScreen.classList.add('hidden');
   shopScreen.classList.add('hidden');
   pauseScreen.classList.add('hidden');
@@ -4511,10 +4516,9 @@ computeSectorStats();
 }
 
 initCompass();
-const hasSave = load();
+load();
 updateToolModel();
 
-document.getElementById('btn-start').textContent = hasSave ? 'Продолжить смену' : 'Начать смену';
 updateHUD(0);
 
 document.addEventListener('visibilitychange', () => {
@@ -4531,6 +4535,122 @@ window.addEventListener('unhandledrejection', (ev) => {
     showBanner('Ошибка: ' + (ev.reason?.message || ev.reason || 'неизвестная'), 9000);
   } catch (_) {}
 });
+
+
+/* ---------------- меню: главный экран, инструменты, справка ---------------- */
+const toolsScreen = document.getElementById('tools');
+const howtoScreen = document.getElementById('howto');
+const toolGrid = document.getElementById('tool-grid');
+const toolNote = document.getElementById('tools-note');
+const toolsMoney = document.getElementById('tools-money');
+const startLabel = document.getElementById('start-label');
+const startSub = document.getElementById('start-sub');
+const toolsSub = document.getElementById('tools-sub');
+const menuMeta = document.getElementById('menu-meta');
+const resetBtn = document.getElementById('btn-reset');
+
+const SECTOR_TOTAL = SECTORS * SECTORS;
+const cleanedSectors = () => state.sectors.reduce((n, v) => n + (v ? 1 : 0), 0);
+const tierUnlockCost = (tier) => TOOL.costs[Math.min(tier * 3, TOOL.costs.length - 1)];
+
+function refreshMenu() {
+  const hasProgress = cleanedSectors() > 0 || state.money > 0 || state.toolLevel > 0;
+  startLabel.textContent = hasProgress ? 'ПРОДОЛЖИТЬ' : 'НАЧАТЬ СМЕНУ';
+  startSub.textContent = hasProgress ? 'смена продолжается' : 'уборка участка';
+  toolsSub.textContent =
+    TOOL.names[toolTier()].toLowerCase() + ' · ур. ' + (toolSubLevel() + 1) + '/3';
+  menuMeta.textContent =
+    state.money + ' кр. · ' + cleanedSectors() + ' / ' + SECTOR_TOTAL + ' секторов';
+  resetBtn.classList.toggle('hidden', !hasProgress);
+}
+
+function buildToolDeck() {
+  const maxTier = unlockedTier();
+  const active = toolTier();
+  toolGrid.innerHTML = '';
+  TOOL.names.forEach((name, i) => {
+    const unlocked = i <= maxTier;
+    const inHand = unlocked && i === active;
+    const card = document.createElement('button');
+    card.className = 'tool-card' + (inHand ? ' on' : '') + (unlocked ? '' : ' locked');
+    card.dataset.tier = String(i);
+    const status = inHand
+      ? 'В РУКЕ'
+      : unlocked
+        ? 'ОТКРЫТ'
+        : 'ЗАКРЫТ · ' + tierUnlockCost(i) + ' КР.';
+    const step = inHand ? toolSubLevel() + 1 + ' / 3' : unlocked ? 'открыт' : 'закрыт';
+    card.innerHTML =
+      '<svg class="cine-ic"><use href="#' + TOOL.icons[i] + '"></use></svg>' +
+      '<h3>' + name + '</h3>' +
+      '<div class="t-status' + (inHand ? ' on' : '') + '">' + status + '</div>' +
+      '<div class="t-stats">' +
+      '<span>радиус</span><b>' + TOOL.radius[i * 3].toFixed(2).replace('.', ',') + ' м</b>' +
+      '<span>сила</span><b>' + TOOL.power[i * 3] + '</b>' +
+      '<span>ступень</span><b>' + step + '</b>' +
+      '</div>';
+    card.addEventListener('click', () => onPickTool(i));
+    toolGrid.appendChild(card);
+  });
+  toolsMoney.textContent = state.money + ' кр.';
+}
+
+function onPickTool(i) {
+  if (i > unlockedTier()) {
+    toolNote.textContent =
+      '«' + TOOL.names[i] + '» откроется в мастерской за ' + tierUnlockCost(i) + ' кр.';
+    return;
+  }
+  selectTool(i);
+  toolNote.textContent =
+    'в руках: ' + TOOL.names[i].toLowerCase() + ' · ступень ' + (toolSubLevel() + 1) + '/3';
+  buildToolDeck();
+  refreshMenu();
+}
+
+function cineShow(id) {
+  [startScreen, toolsScreen, howtoScreen].forEach((el) => {
+    if (el) el.classList.toggle('hidden', el.id !== id);
+  });
+  if (id === 'tools') {
+    buildToolDeck();
+    toolNote.textContent = 'выбери инструмент, чтобы взять его в руку';
+  }
+  if (id === 'start') refreshMenu();
+}
+
+function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen();
+    }
+  } catch (_) {}
+}
+
+const btnTools = document.getElementById('btn-tools');
+const btnToolsBack = document.getElementById('btn-tools-back');
+const btnHowto = document.getElementById('btn-howto');
+const btnHowtoBack = document.getElementById('btn-howto-back');
+const btnHowtoPlay = document.getElementById('btn-howto-play');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+
+if (btnTools) btnTools.addEventListener('click', () => cineShow('tools'));
+if (btnToolsBack) btnToolsBack.addEventListener('click', () => cineShow('start'));
+if (btnHowto) btnHowto.addEventListener('click', () => cineShow('howto'));
+if (btnHowtoBack) btnHowtoBack.addEventListener('click', () => cineShow('start'));
+if (btnHowtoPlay) btnHowtoPlay.addEventListener('click', () => startGame());
+if (btnFullscreen) btnFullscreen.addEventListener('click', toggleFullscreen);
+
+/* Esc из вложенных экранов возвращает в главное меню */
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || running) return;
+  if (toolsScreen && !toolsScreen.classList.contains('hidden')) cineShow('start');
+  else if (howtoScreen && !howtoScreen.classList.contains('hidden')) cineShow('start');
+});
+
+refreshMenu();
 
 loadExternalAssets();
 animate();
