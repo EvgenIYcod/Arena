@@ -1673,9 +1673,9 @@ function cleanGround(px, pz, dt, maxUnits) {
   if (!idxs.length) return 0;
 
   // сколько ячеек можем убрать за этот кадр (и сколько влезет в рюкзак)
-  // мощные инструменты работают медленнее по площади: щётка 1, пылесос 0.5, плазма 0.28
-  const TIER_SPEED = [1, 0.5, 0.28];
-  let power = toolPower() * TIER_SPEED[toolTier()] * dt * POWER_SCALE;
+  // общий темп уборки: все инструменты чистят медленнее в 0.6 раза
+  const CLEAN_SPEED = 0.6;
+  let power = toolPower() * CLEAN_SPEED * dt * POWER_SCALE;
   if (typeof maxUnits === 'number') power = Math.min(power, maxUnits * CELLS_PER_UNIT);
   if (power <= 0) return 0;
 
