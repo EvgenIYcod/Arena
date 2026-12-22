@@ -1723,10 +1723,25 @@ const GARBAGE_TYPES = [
 /* физические объекты на земле: игрок не проходит сквозь них */
 const colliders = [];
 function addCollider(x, z, r, top, item) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r) || !Number.isFinite(top)) {
+    console.warn('[collider] пропущен: ', x, z, r, top);
+    return;
+  }
   colliders.push({ x, z, r, top, item: item || null, box: false });
 }
 /* коробка, повёрнутая по Y: точный след модели, а не круг «на глаз» */
 function addBoxCollider(x, z, hx, hz, rot, top, item) {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(z) ||
+    !Number.isFinite(hx) ||
+    !Number.isFinite(hz) ||
+    !Number.isFinite(rot) ||
+    !Number.isFinite(top)
+  ) {
+    console.warn('[collider] пропущена коробка: ', x, z, hx, hz, rot, top);
+    return;
+  }
   colliders.push({ x, z, hx, hz, rot, top, item: item || null, box: true });
 }
 
@@ -1981,11 +1996,12 @@ async function loadPolyforkProps() {
       const obj = mod.createAsset(spec.opts || {});
       // габариты снимаем ДО переноса и поворота — только так это локальный след модели
       const bb = new THREE.Box3().setFromObject(obj);
-      const hx = Math.max(0.22, (bb.max.x - bb.min.x) * 0.45);
-      const hz = Math.max(0.22, (bb.max.z - bb.min.z) * 0.45);
-      const midX = (bb.max.x + bb.min.x) * 0.5;
-      const midZ = (bb.max.z + bb.min.z) * 0.5;
-      const top = Math.max(0.4, bb.max.y - bb.min.y);
+      const emptyBox = !Number.isFinite(bb.min.x) || !Number.isFinite(bb.max.x);
+      const hx = emptyBox ? 0.6 : Math.max(0.22, (bb.max.x - bb.min.x) * 0.45);
+      const hz = emptyBox ? 0.6 : Math.max(0.22, (bb.max.z - bb.min.z) * 0.45);
+      const midX = emptyBox ? 0 : (bb.max.x + bb.min.x) * 0.5;
+      const midZ = emptyBox ? 0 : (bb.max.z + bb.min.z) * 0.5;
+      const top = emptyBox ? 1.2 : Math.max(0.4, bb.max.y - bb.min.y);
       const y = heightAt(spec.x, spec.z) + crustY(spec.x, spec.z);
       obj.position.set(spec.x, y, spec.z);
       obj.rotation.y = spec.rot;
@@ -3889,6 +3905,7 @@ function updatePlayer(dt) {
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
     if (c.item && !c.item.alive) continue;
+    if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
     const dx = player.pos.x - c.x;
     const dz = player.pos.z - c.z;
 
@@ -3925,6 +3942,13 @@ function updatePlayer(dt) {
     }
     const g2 = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
     ground = Math.max(ground, g2);
+  }
+
+  if (!Number.isFinite(player.pos.x) || !Number.isFinite(player.pos.y) || !Number.isFinite(player.pos.z)) {
+    console.warn('[player] координаты стали NaN — возврат на базу');
+    player.pos.set(5, 0, 12);
+    player.pos.y = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
+    player.vel.set(0, 0, 0);
   }
 
   if (player.pos.y <= ground) {
