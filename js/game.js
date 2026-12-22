@@ -706,7 +706,9 @@ function makeGroundMaps(size, opts) {
   const dr = opts.dark[0], dg = opts.dark[1], db = opts.dark[2];
   const mr = opts.mid[0], mg = opts.mid[1], mb = opts.mid[2];
   const lr = opts.light[0], lg = opts.light[1], lb = opts.light[2];
-  const grain = opts.grain == null ? 0.18 : opts.grain;
+  const macro = opts.macro == null ? 0.45 : opts.macro;
+  const micro = opts.micro == null ? 0.45 : opts.micro;
+  const relief = opts.relief == null ? 0.5 : opts.relief;
   const crackK = opts.cracks == null ? 1 : opts.cracks;
 
   for (let y = 0; y < size; y++) {
@@ -718,9 +720,8 @@ function makeGroundMaps(size, opts) {
       const ridge = 1 - Math.abs(2 * S(16, u, v) - 1);
       const crack = Math.pow(ridge, 9) * crackK;
 
-      let t =
-        clamp((n - 0.26) / 0.46, 0, 1) * 0.8 + clamp((f - 0.28) / 0.44, 0, 1) * grain;
-      t = clamp(t - crack * 0.6, 0, 1);
+      let t = clamp((n - 0.3) / 0.42, 0, 1) * macro + clamp((f - 0.3) / 0.42, 0, 1) * micro;
+      t = clamp(t - crack * 0.35, 0, 1);
 
       let r, g, b;
       if (t < 0.5) {
@@ -740,7 +741,7 @@ function makeGroundMaps(size, opts) {
       ad[o + 2] = b;
       ad[o + 3] = 255;
 
-      const hv = clamp(0.5 + (n - 0.5) * 0.52 + (f - 0.5) * 0.44 - crack * 0.5, 0, 1);
+      const hv = clamp(0.5 + (n - 0.5) * relief * 0.7 + (f - 0.5) * relief - crack * relief * 0.8, 0, 1);
       const h8 = hv * 255;
       hd[o] = h8;
       hd[o + 1] = h8;
@@ -757,13 +758,15 @@ function makeGroundMaps(size, opts) {
 function makeSandTextures() {
   const m = makeGroundMaps(768, {
     seed: 777001,
-    dark: [138, 114, 86],
-    mid: [188, 160, 124],
-    light: [233, 214, 183],
-    grain: 0.2,
-    cracks: 0.4,
+    dark: [150, 126, 96],
+    mid: [192, 165, 129],
+    light: [231, 211, 180],
+    macro: 0.34,
+    micro: 0.52,
+    relief: 0.42,
+    cracks: 0.35,
   });
-  const normalCanvas = heightToNormalCanvas(m.height, 2.0);
+  const normalCanvas = heightToNormalCanvas(m.height, 1.9);
   return {
     map: texFrom(m.map, 56, true),
     normalMap: texFrom(normalCanvas, 56, false),
@@ -963,55 +966,35 @@ function buildTerrain() {
   scene.add(rocks);
 }
 
-/* скала: угловатые грани, пласты, контрфорсы, пыль на полках */
-function makeRockSpire(width, height, rand, tintHex, dustHex) {
-  const SEG = 9 + Math.floor(rand() * 5);
-  const RINGS = 14;
+/* скала из крупных треугольников: мало граней, рваный силуэт, плоские сколы */
+function makeCrag(rBase, height, rand, tintHex, dustHex) {
+  const SEG = 7 + Math.floor(rand() * 4);
+  const RINGS = 4 + Math.floor(rand() * 2);
   const seed = rand() * 100;
-  const R0 = width / 2;
-  const topR = 0.15 + rand() * 0.16;
-  const leanX = (rand() - 0.5) * R0 * 0.4;
-  const leanZ = (rand() - 0.5) * R0 * 0.4;
+  const apexX = (rand() - 0.5) * rBase * 0.45;
+  const apexZ = (rand() - 0.5) * rBase * 0.45;
 
-  // контрфорсы: несколько азимутов выдвинуты наружу — силуэт перестаёт быть круглым
-  const spur = new Float32Array(SEG);
-  const ribs = 2 + Math.floor(rand() * 3);
-  for (let k = 0; k < ribs; k++) {
-    const j = Math.floor(rand() * SEG);
-    spur[j] = 0.09 + rand() * 0.15;
-    spur[(j + 1) % SEG] = spur[j] * 0.55;
-    spur[(j + SEG - 1) % SEG] = spur[j] * 0.4;
-  }
-
-  // профиль по высоте: крутая пятка, ступени-пласты, плоская вершина
-  const prof = [];
-  for (let i = 0; i <= RINGS; i++) {
-    const t = i / RINGS;
-    let r;
-    if (t < 0.16) r = lerp(0.7, 1.0, t / 0.16);
-    else if (t < 0.7) r = lerp(1.0, 0.54, (t - 0.16) / 0.54);
-    else r = lerp(0.54, topR, (t - 0.7) / 0.3);
-    r *= 1 + Math.sin(t * 21 + seed) * 0.055;
-    r *= i % 4 === 2 ? 1.075 : i % 4 === 0 ? 0.95 : 1;
-    prof.push(r);
-  }
+  // у каждого азимута своя крутизна — силуэт рваный, а не круглый
+  const edgeK = [];
+  for (let j = 0; j < SEG; j++) edgeK.push(0.72 + rand() * 0.5);
 
   const pos = [];
+  const uvs = [];
   const rows = [];
+
   for (let i = 0; i <= RINGS; i++) {
     const t = i / RINGS;
-    const y = t * height;
-    const cx = leanX * t * t;
-    const cz = leanZ * t * t;
-    const rot = (rand() - 0.5) * 0.1;
+    const y = height * Math.pow(t, 0.82);
+    const cx = apexX * t;
+    const cz = apexZ * t;
     const row = [];
     for (let j = 0; j < SEG; j++) {
-      const a = (j / SEG) * Math.PI * 2 + rot;
-      const wob =
-        1 + spur[j] + Math.sin(a * 3.3 + seed + i * 0.7) * 0.05 + (rand() - 0.5) * 0.08;
-      const rad = R0 * prof[i] * wob;
+      const a = (j / SEG) * Math.PI * 2 + 0.35 * Math.sin(seed + i * 0.7);
+      const taper = 1 - t * (0.88 + 0.07 * Math.sin(a * 3 + seed));
+      const r = rBase * edgeK[j] * Math.max(0.06, taper) * (0.85 + rand() * 0.32);
       row.push(pos.length / 3);
-      pos.push(cx + Math.cos(a) * rad, y + (rand() - 0.5) * height * 0.022, cz + Math.sin(a) * rad);
+      pos.push(cx + Math.cos(a) * r, y + (rand() - 0.5) * height * 0.05, cz + Math.sin(a) * r);
+      uvs.push((j / SEG) * 3, y / 4);
     }
     rows.push(row);
   }
@@ -1027,33 +1010,31 @@ function makeRockSpire(width, height, rand, tintHex, dustHex) {
     }
   }
   const capC = pos.length / 3;
-  pos.push(leanX, height, leanZ);
+  pos.push(apexX, height, apexZ);
+  uvs.push(1.5, height / 4);
   const topRow = rows[RINGS];
   for (let j = 0; j < SEG; j++) idx.push(topRow[j], topRow[(j + 1) % SEG], capC);
 
   let geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(idx);
   geo = geo.toNonIndexed();
   geo.computeVertexNormals();
 
-  // цвет граней: порода по пластам + пыль на горизонтальных полках
+  // цвет по граням: тёмная порода на отвесах, пыль на верхних площадках
   const pArr = geo.attributes.position.array;
   const nArr = geo.attributes.normal.array;
   const col = new Float32Array(pArr.length);
   const rock = new THREE.Color(tintHex);
-  const rockDark = new THREE.Color(tintHex).multiplyScalar(0.52);
   const dust = new THREE.Color(dustHex);
   const c = new THREE.Color();
   for (let f = 0; f < pArr.length; f += 9) {
     const ny = nArr[f + 1];
-    const cy = (pArr[f + 1] + pArr[f + 4] + pArr[f + 7]) / 3 / height;
-    const band = 0.5 + 0.5 * Math.sin(cy * 19 + seed * 2.3);
-    const sm = cy * cy * (3 - 2 * cy);
-    c.copy(rockDark).lerp(rock, clamp(band * 1.3, 0, 1));
-    c.multiplyScalar((0.82 + rand() * 0.3) * (0.88 + 0.18 * sm));
-    const dk = clamp((ny - 0.4) / 0.48, 0, 1) * (0.5 + 0.5 * band);
-    c.lerp(dust, dk * 0.82);
+    const lit = 0.62 + 0.38 * clamp(ny * 0.5 + 0.5, 0, 1);
+    c.copy(rock).multiplyScalar(lit * (0.88 + rand() * 0.22));
+    const dk = clamp((ny - 0.4) / 0.45, 0, 1);
+    c.lerp(dust, dk * 0.8);
     for (let k = 0; k < 3; k++) {
       col[f + k * 3] = c.r;
       col[f + k * 3 + 1] = c.g;
@@ -1065,81 +1046,154 @@ function makeRockSpire(width, height, rand, tintHex, dustHex) {
   return geo;
 }
 
+let rockMats = null;
+
+function getRockMats() {
+  if (rockMats) return rockMats;
+  // серая карта деталей: цвет задаётся вершинными цветами
+  const rk = makeGroundMaps(512, {
+    seed: 90210,
+    dark: [142, 142, 142],
+    mid: [182, 182, 182],
+    light: [224, 224, 224],
+    macro: 0.52,
+    micro: 0.5,
+    relief: 0.6,
+    cracks: 1.0,
+  });
+  const map = texFrom(rk.map, 1, true);
+  const normalMap = texFrom(heightToNormalCanvas(rk.height, 2.2), 1, false);
+  rockMats = {
+    map,
+    normalMap,
+    spire: new THREE.MeshStandardMaterial({
+      map,
+      normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      vertexColors: true,
+      flatShading: true,
+      roughness: 1,
+      metalness: 0,
+    }),
+    boulder: new THREE.MeshStandardMaterial({
+      map,
+      normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      color: 0x9c8467,
+      flatShading: true,
+      roughness: 1,
+      metalness: 0,
+    }),
+  };
+  return rockMats;
+}
+
+function makeBoulderGeo(radius, rand, detail) {
+  return deformedRockGeometry(radius, 0.3 + rand() * 0.16, detail == null ? 1 : detail);
+}
+
 function buildMountains() {
   const rand = mulberry32(818);
-  const FAR_Y = -0.4;
+  const FAR_Y = -1.2;
+  const mats = getRockMats();
 
+  // дальняя земля — кольцо с той же текстурой, что у площадки.
+  // Сплошной диск раньше подрезал рельеф в низинах и оставлял плоские
+  // «выцветшие» пятна без текстуры прямо посреди участка.
+  const ringGeo = new THREE.RingGeometry(64, 1000, 96, 1);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringPos = ringGeo.attributes.position;
+  const ringUv = ringGeo.attributes.uv;
+  for (let i = 0; i < ringPos.count; i++) {
+    ringUv.setXY(i, ringPos.getX(i) * 0.4, ringPos.getZ(i) * 0.4);
+  }
+  const ringMap = TEX.sand ? TEX.sand.map.clone() : null;
+  const ringNrm = TEX.sand ? TEX.sand.normalMap.clone() : null;
+  if (ringMap) {
+    ringMap.repeat.set(1, 1);
+    ringMap.needsUpdate = true;
+  }
+  if (ringNrm) {
+    ringNrm.repeat.set(1, 1);
+    ringNrm.needsUpdate = true;
+  }
   const farGround = new THREE.Mesh(
-    new THREE.CircleGeometry(900, 72),
-    new THREE.MeshStandardMaterial({ color: 0xbda387, roughness: 1, metalness: 0 })
+    ringGeo,
+    new THREE.MeshStandardMaterial({
+      map: ringMap,
+      normalMap: ringNrm,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      color: 0xf2e6d2,
+      roughness: 1,
+      metalness: 0,
+    })
   );
-  farGround.rotation.x = -Math.PI / 2;
-  farGround.position.y = FAR_Y;
+  farGround.position.y = -0.12;
   scene.add(farGround);
 
-  const rockNear = 0xa8896b;
-  const rockFar = 0xc0a486;
-  const dustNear = 0xdcc4a2;
-  const dustFar = 0xe4d2b2;
+  const rockNear = 0x9c8467;
+  const rockFar = 0xb59a7c;
+  const dustNear = 0xd9c2a2;
+  const dustFar = 0xe3d0b2;
 
-  const spireMats = new Map();
-  const boulderGeo = deformedRockGeometry(1, 0.3);
-
-  for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2 + rand() * 0.3;
-    const dist = 118 + rand() * 162;
-    const height = 18 + rand() * 46;
-    const width = 24 + rand() * 46;
-    const far = dist > 165;
-    const geo = makeRockSpire(width, height, rand, far ? rockFar : rockNear, far ? dustFar : dustNear);
-    const key = far ? 'far' : 'near';
-    let mat = spireMats.get(key);
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        flatShading: true,
-        roughness: 1,
-        metalness: 0,
-      });
-      spireMats.set(key, mat);
-    }
-    const rock = new THREE.Mesh(geo, mat);
+  // горы — не «стаканы», а сростки из 2–3 рваных скал
+  for (let i = 0; i < 15; i++) {
+    const angle = (i / 15) * Math.PI * 2 + rand() * 0.3;
+    const dist = 112 + rand() * 168;
+    const far = dist > 160;
     const group = new THREE.Group();
-    group.add(rock);
 
-    // осыпь: угловатые глыбы у подножия
-    const lumps = 3 + Math.floor(rand() * 3);
+    const peaks = 2 + Math.floor(rand() * 3);
+    const baseW = 30 + rand() * 44;
+    const baseH = 22 + rand() * 40;
+    for (let k = 0; k < peaks; k++) {
+      const kH = k === 0 ? baseH : baseH * (0.42 + rand() * 0.42);
+      const kW = k === 0 ? baseW : baseW * (0.45 + rand() * 0.45);
+      const geo = makeCrag(
+        kW / 2,
+        kH,
+        rand,
+        far ? rockFar : rockNear,
+        far ? dustFar : dustNear
+      );
+      const mesh = new THREE.Mesh(geo, mats.spire);
+      if (k > 0) {
+        const a = rand() * Math.PI * 2;
+        const d = baseW * (0.28 + rand() * 0.26);
+        mesh.position.set(Math.cos(a) * d, -0.6, Math.sin(a) * d);
+        mesh.rotation.y = rand() * Math.PI * 2;
+      }
+      group.add(mesh);
+    }
+
+    // осыпь: крупные угловатые глыбы у подножия
+    const lumps = 4 + Math.floor(rand() * 4);
     for (let k = 0; k < lumps; k++) {
       const a = rand() * Math.PI * 2;
-      const rr = (width / 2) * (0.55 + rand() * 0.55);
-      const s = 0.9 + rand() * (width * 0.05);
-      const lump = new THREE.Mesh(boulderGeo, mat);
-      lump.position.set(Math.cos(a) * rr, s * 0.3, Math.sin(a) * rr);
-      lump.scale.set(s * (0.8 + rand() * 0.6), s * (0.55 + rand() * 0.5), s * (0.8 + rand() * 0.6));
+      const rr = (baseW / 2) * (0.6 + rand() * 0.6);
+      const sz = 1.6 + rand() * (baseW * 0.07);
+      const lump = new THREE.Mesh(makeBoulderGeo(1, rand, 1), mats.boulder);
+      lump.position.set(Math.cos(a) * rr, sz * 0.22, Math.sin(a) * rr);
+      lump.scale.set(sz * (0.9 + rand() * 0.5), sz * (0.62 + rand() * 0.45), sz * (0.9 + rand() * 0.5));
       lump.rotation.set(rand() * 3, rand() * 3, rand() * 3);
       group.add(lump);
     }
 
     group.position.set(Math.cos(angle) * dist, FAR_Y, Math.sin(angle) * dist);
     group.rotation.y = rand() * Math.PI * 2;
+    group.scale.setScalar(0.9 + rand() * 0.35);
     scene.add(group);
   }
 
   // обломки-скалы по краю участка
-  const rubbleMat = new THREE.MeshStandardMaterial({
-    color: 0x9d8568,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-  });
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 30; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 71 + rand() * 22;
-    const s = 1.6 + rand() * 4.2;
-    const rock = new THREE.Mesh(boulderGeo, rubbleMat);
-    rock.position.set(Math.cos(angle) * dist, FAR_Y + s * 0.25, Math.sin(angle) * dist);
-    rock.scale.set(s * (0.9 + rand() * 0.7), s * (0.5 + rand() * 0.5), s * (0.9 + rand() * 0.7));
-    rock.rotation.set((rand() - 0.5) * 0.4, rand() * Math.PI * 2, (rand() - 0.5) * 0.4);
+    const dist = 70 + rand() * 24;
+    const sz = 1.5 + rand() * 3.6;
+    const rock = new THREE.Mesh(makeBoulderGeo(1, rand, 1), mats.boulder);
+    rock.position.set(Math.cos(angle) * dist, -0.12 + sz * 0.2, Math.sin(angle) * dist);
+    rock.scale.set(sz * (0.9 + rand() * 0.6), sz * (0.55 + rand() * 0.5), sz * (0.9 + rand() * 0.6));
+    rock.rotation.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
     scene.add(rock);
   }
 }
@@ -1213,7 +1267,7 @@ function pushRibbon(arr, x1, z1, x2, z2, w) {
 
 function ribbonMesh(segments, color, opacity) {
   const arr = [];
-  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.1);
+  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.08);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
   const mat = new THREE.MeshBasicMaterial({
@@ -1257,7 +1311,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.17);
+  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.09);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -1266,7 +1320,7 @@ function buildSectorLines() {
     [HALF, HALF, -HALF, HALF],
     [-HALF, HALF, -HALF, -HALF],
   ];
-  sectorBorderMesh = ribbonMesh(border, 0xffd08a, 0.42);
+  sectorBorderMesh = ribbonMesh(border, 0xffb154, 0.16);
   scene.add(sectorBorderMesh);
 }
 
@@ -1287,12 +1341,12 @@ function rebuildSectorHighlight(sx, sz) {
   const z0 = -HALF + sz * SECTOR_SIZE;
   const z1 = z0 + SECTOR_SIZE;
   const segs = [
-    [x0, z0, x1, z0, 0.16],
-    [x1, z0, x1, z1, 0.16],
-    [x1, z1, x0, z1, 0.16],
-    [x0, z1, x0, z0, 0.16],
+    [x0, z0, x1, z0, 0.09],
+    [x1, z0, x1, z1, 0.09],
+    [x1, z1, x0, z1, 0.09],
+    [x0, z1, x0, z0, 0.09],
   ];
-  sectorHighlight = ribbonMesh(segs, 0xffe3ad, 0.8);
+  sectorHighlight = ribbonMesh(segs, 0xffd08a, 0.34);
   scene.add(sectorHighlight);
 }
 
@@ -1365,7 +1419,7 @@ function buildScrapHeaps() {
 
     group.position.set(x, heightAt(x, z) - 0.15, z);
     scene.add(group);
-    addCollider(x, z, r * 0.95, group.position.y + r * 0.42 + moundH * 0.5, null);
+    addCollider(x, z, r * 1.42, group.position.y + r * 0.42 + moundH * 0.5, null);
   }
 }
 
@@ -1409,19 +1463,21 @@ function buildDirt() {
   // иначе на стыках плитки читаются швы-квадраты
   const dm = makeGroundMaps(768, {
     seed: 20241207,
-    dark: [24, 20, 15],
-    mid: [58, 45, 32],
-    light: [104, 83, 60],
-    grain: 0.24,
-    cracks: 1.25,
+    dark: [33, 27, 21],
+    mid: [52, 43, 33],
+    light: [74, 61, 47],
+    macro: 0.3,
+    micro: 0.5,
+    relief: 0.34,
+    cracks: 0.85,
   });
   dirtTexture = texFrom(dm.map, 12, true);
-  const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 2.6), 12, false);
+  const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 1.5), 12, false);
 
   const mat = new THREE.MeshStandardMaterial({
     map: dirtTexture,
     normalMap: dirtNormalTex,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.55, 0.55),
     vertexColors: true,
     roughness: 0.99,
     metalness: 0,
@@ -1508,7 +1564,7 @@ function updateCrust(recomputeNormals) {
     // рваный обрыв по краю слоя
     // чистая часть опускается под песок и не видна вовсе
     arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.34 + rim * crustNoise[i];
-    const shade = 1 - rim * 0.18 - s * 0.03;
+    const shade = 1 - rim * 0.06 - s * 0.02;
     col[o] = shade;
     col[o + 1] = shade;
     col[o + 2] = shade;
@@ -1523,9 +1579,9 @@ function updateCrust(recomputeNormals) {
     if (i >= stride) dy = Math.max(dy, Math.abs(y - arr[o - 3 * stride + 1]));
     if (dy < 0.025) continue;
     const w = clamp((dy - 0.025) / 0.09, 0, 1);
-    col[o] *= 1 - w * 0.8;
-    col[o + 1] *= 1 - w * 0.85;
-    col[o + 2] *= 1 - w * 0.9;
+    col[o] *= 1 - w * 0.32;
+    col[o + 1] *= 1 - w * 0.36;
+    col[o + 2] *= 1 - w * 0.4;
   }
   pos.needsUpdate = true;
   dirtGeo.attributes.color.needsUpdate = true;
@@ -1644,8 +1700,8 @@ function addCollider(x, z, r, top, item) {
   colliders.push({ x, z, r, top, item: item || null });
 }
 
-function deformedRockGeometry(radius, jitter = 0.24) {
-  const geo = new THREE.IcosahedronGeometry(radius, 2);
+function deformedRockGeometry(radius, jitter = 0.24, detail = 2) {
+  const geo = new THREE.IcosahedronGeometry(radius, detail);
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -2687,14 +2743,14 @@ function updateToolFx(dt, hit, cleaning) {
       // щётка: трёт — пыль летит в стороны, инструмент ходит туда-сюда
       scrubAmount = Math.min(1, scrubAmount + dt * 9);
       if (hasDirt) {
-        dustAcc += dt * (7 + 16 * dirtHere);
+        dustAcc += dt * (26 + 30 * dirtHere);
         while (dustAcc >= 1) {
           dustAcc -= 1;
           const a = Math.random() * Math.PI * 2;
           const rr = Math.sqrt(Math.random()) * r * 0.8;
           _dustP.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
           _dustP.y = heightAt(_dustP.x, _dustP.z) + crustY(_dustP.x, _dustP.z);
-          emitDust(_dustP, 0, 0.16, 1.0, 0.75, 0xd6bd97);
+          emitDust(_dustP, 0, 0.2, 1.3, 0.9, 0xd6bd97);
         }
       } else {
         dustAcc = 0;
@@ -2708,7 +2764,7 @@ function updateToolFx(dt, hit, cleaning) {
       // пылесос: пыль стягивается в раструб
       scrubAmount = Math.max(0, scrubAmount - dt * 6);
       if (hasDirt) {
-        dustAcc += dt * (9 + 20 * dirtHere);
+        dustAcc += dt * (110 + 90 * dirtHere);
         while (dustAcc >= 1) {
           dustAcc -= 1;
           const a = Math.random() * Math.PI * 2;
@@ -2744,12 +2800,12 @@ function updateToolFx(dt, hit, cleaning) {
       heatSpot.scale.set(sc, sc, 1);
 
       if (hasDirt) {
-        sparkAcc += dt * (14 + 30 * dirtHere);
+        sparkAcc += dt * (150 + 80 * dirtHere);
         while (sparkAcc >= 1) {
           sparkAcc -= 1;
           emitSpark(hit, Math.random() < 0.5 ? 0xffd27a : 0xff8a3c, 2.6);
         }
-        dustAcc += dt * (2 + 6 * dirtHere);
+        dustAcc += dt * (12 + 14 * dirtHere);
         while (dustAcc >= 1) {
           dustAcc -= 1;
           emitDust(hit, 0, 0.4, 0.7, 1.6, 0xb3a08c);
