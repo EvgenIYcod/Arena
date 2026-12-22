@@ -726,12 +726,12 @@ function makeGroundMaps(size, opts) {
       const n = big(u, v);
       const f = fine(u, v);
       const ridge = 1 - Math.abs(2 * S(16, u, v) - 1);
-      const crack = Math.pow(ridge, 9) * crackK;
+      const crack = Math.pow(ridge, 11) * crackK;
 
       const g0 = hsh(x, y);
       const pb = hsh(x >> 2, y >> 2);
       let t = clamp((n - 0.3) / 0.42, 0, 1) * macro + clamp((f - 0.3) / 0.42, 0, 1) * micro;
-      t = clamp(t + (g0 - 0.5) * sharp - crack * 0.35, 0, 1);
+      t = clamp(t + (g0 - 0.5) * sharp - crack * 0.22, 0, 1);
 
       let r, g, b;
       if (t < 0.5) {
@@ -751,7 +751,7 @@ function makeGroundMaps(size, opts) {
       ad[o + 2] = b;
       ad[o + 3] = 255;
 
-      let hv = 0.5 + (n - 0.5) * relief * 0.7 + (f - 0.5) * relief - crack * relief * 0.8;
+      let hv = 0.5 + (n - 0.5) * relief * 0.28 + (f - 0.5) * relief * 1.25 - crack * relief * 0.6;
       hv += (g0 - 0.5) * sharp * 1.3;
       if (pb > 1 - pebbles) hv += 0.18;   // галька
       hv = clamp(hv, 0, 1);
@@ -1481,12 +1481,12 @@ function buildDirt() {
     dark: [30, 25, 19],
     mid: [56, 45, 34],
     light: [94, 76, 57],
-    macro: 0.3,
-    micro: 0.46,
-    relief: 0.42,
+    macro: 0.15,
+    micro: 0.6,
+    relief: 0.3,
     cracks: 0.9,
-    sharp: 0.3,
-    pebbles: 0.05,
+    sharp: 0.36,
+    pebbles: 0.06,
   });
   dirtTexture = texFrom(dm.map, 26, true);
   const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 2.4), 26, false);
@@ -1582,7 +1582,7 @@ function updateCrust(recomputeNormals) {
     // чистая часть опускается под песок и не видна вовсе
     arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.34 + rim * crustNoise[i];
     // медленная неравномерность, чтобы плитка текстуры не читалась повтором
-    const macroK = 0.93 + 0.07 * Math.sin(x * 0.19 + z * 0.13) * Math.cos(z * 0.11 - x * 0.23);
+    const macroK = 0.96 + 0.04 * Math.sin(x * 0.19 + z * 0.13) * Math.cos(z * 0.11 - x * 0.23);
     const shade = (1 - rim * 0.06 - s * 0.02) * macroK;
     col[o] = shade;
     col[o + 1] = shade;
@@ -1673,7 +1673,9 @@ function cleanGround(px, pz, dt, maxUnits) {
   if (!idxs.length) return 0;
 
   // сколько ячеек можем убрать за этот кадр (и сколько влезет в рюкзак)
-  let power = toolPower() * dt * POWER_SCALE;
+  // мощные инструменты работают медленнее по площади: щётка 1, пылесос 0.5, плазма 0.28
+  const TIER_SPEED = [1, 0.5, 0.28];
+  let power = toolPower() * TIER_SPEED[toolTier()] * dt * POWER_SCALE;
   if (typeof maxUnits === 'number') power = Math.min(power, maxUnits * CELLS_PER_UNIT);
   if (power <= 0) return 0;
 
