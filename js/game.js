@@ -1009,7 +1009,9 @@ function makeCrag(rBase, height, rand, tintHex, dustHex) {
       const r = rBase * edgeK[j] * Math.max(0.06, taper) * (0.85 + rand() * 0.32);
       row.push(pos.length / 3);
       pos.push(cx + Math.cos(a) * r, y + (rand() - 0.5) * height * 0.05, cz + Math.sin(a) * r);
-      uvs.push((j / SEG) * 3, y / 4);
+      // плитка фототекстуры ~4 м по дуге, целое число плиток на кольцо — шва нет
+      const ringTiles = Math.max(1, Math.round((Math.PI * 2 * rBase * prof[i]) / 4));
+      uvs.push((j / SEG) * ringTiles, y / 4);
     }
     rows.push(row);
   }
@@ -1047,7 +1049,7 @@ function makeCrag(rBase, height, rand, tintHex, dustHex) {
   for (let f = 0; f < pArr.length; f += 9) {
     const ny = nArr[f + 1];
     const lit = 0.62 + 0.38 * clamp(ny * 0.5 + 0.5, 0, 1);
-    c.copy(rock).multiplyScalar(lit * (0.88 + rand() * 0.22));
+    c.copy(rock).multiplyScalar(1.22 * lit * (0.88 + rand() * 0.22));
     const dk = clamp((ny - 0.4) / 0.45, 0, 1);
     c.lerp(dust, dk * 0.8);
     for (let k = 0; k < 3; k++) {
@@ -1076,8 +1078,14 @@ function getRockMats() {
     relief: 0.6,
     cracks: 1.0,
   });
-  const map = texFrom(rk.map, 1, true);
   const normalMap = texFrom(heightToNormalCanvas(rk.height, 2.2), 1, false);
+  // фото текстуры: реальная лунная поверхность (NASA/USGS, public domain)
+  // из examples/textures/planets/moon_1024.jpg репозитория three.js.
+  // Осветлена до 0.52..1.0, чтобы работать картой деталей, а цвет давали вершинные цвета.
+  const map = new THREE.TextureLoader().load('tex/moon-rock.jpg');
+  map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAniso;
   rockMats = {
     map,
     normalMap,
@@ -1094,7 +1102,7 @@ function getRockMats() {
       map,
       normalMap,
       normalScale: new THREE.Vector2(0.7, 0.7),
-      color: 0x9c8467,
+      color: 0xbaa07e,
       flatShading: true,
       roughness: 1,
       metalness: 0,
