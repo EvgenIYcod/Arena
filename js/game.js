@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { drawRadar, drawFullMap, mapStats } from './minimap.js';
 
 /* =========================================================
@@ -2029,6 +2030,71 @@ async function loadPolyforkProps() {
       );
     } catch (err) {
       console.warn('[polyfork] пропущен ассет', spec.id, err && err.message);
+    }
+  }
+}
+
+/* ---------------- модели пользователя ----------------
+   Любой .glb, положенный в models/ и прописанный в models/manifest.json,
+   ставится на грунт, получает тени и (по желанию) коллайдер по габаритам.
+   Ничего в коде менять не нужно. */
+async function loadUserModels() {
+  let list = [];
+  try {
+    const res = await fetch('models/manifest.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    list = Array.isArray(data) ? data : data.models || [];
+  } catch (_) {
+    return;
+  }
+  if (!list.length) return;
+
+  const loader = new GLTFLoader();
+  for (const spec of list) {
+    try {
+      const gltf = await loader.loadAsync('models/' + spec.file);
+      const obj = gltf.scene || gltf.scenes[0];
+      const sc = Number.isFinite(spec.scale) ? spec.scale : 1;
+      obj.scale.setScalar(sc);
+      obj.updateMatrixWorld(true);
+
+      // габариты — до поворота: локальный след модели
+      const bb = new THREE.Box3().setFromObject(obj);
+      const emptyBox = !Number.isFinite(bb.min.x) || !Number.isFinite(bb.max.x);
+      const hx = emptyBox ? 0.5 : Math.max(0.1, (bb.max.x - bb.min.x) * 0.45);
+      const hz = emptyBox ? 0.5 : Math.max(0.1, (bb.max.z - bb.min.z) * 0.45);
+      const midX = emptyBox ? 0 : (bb.max.x + bb.min.x) * 0.5;
+      const midZ = emptyBox ? 0 : (bb.max.z + bb.min.z) * 0.5;
+      const dropY = emptyBox ? 0 : bb.min.y;
+
+      const rot = Number.isFinite(spec.rot) ? spec.rot : 0;
+      const groundY = heightAt(spec.x, spec.z) + crustY(spec.x, spec.z);
+      obj.position.set(spec.x, groundY - dropY, spec.z);
+      obj.rotation.y = rot;
+
+      obj.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+      scene.add(obj);
+
+      if (spec.collider !== false && !emptyBox) {
+        const cs = Math.cos(rot);
+        const sn = Math.sin(rot);
+        addBoxCollider(
+          spec.x + midX * cs + midZ * sn,
+          spec.z - midX * sn + midZ * cs,
+          hx,
+          hz,
+          rot,
+          groundY - dropY + (bb.max.y - bb.min.y),
+          null
+        );
+      }
+    } catch (err) {
+      console.warn('[models] не загрузилась', spec.file, err && err.message);
     }
   }
 }
@@ -4431,6 +4497,7 @@ safeBuild('mountains', buildMountains);
 safeBuild('dirt', buildDirt);
 safeBuild('garbage', buildGarbage);
 loadPolyforkProps();
+loadUserModels();
 buildDepot();
 buildTool();
 buildArms();
