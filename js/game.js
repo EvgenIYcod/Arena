@@ -288,65 +288,102 @@ let sunSprite = null;
 let skyDome = null;
 let skySunHalo = null;
 
+const skyUniforms = {
+  uZenith: { value: new THREE.Color(0x2f6ba8) },
+  uHorizon: { value: new THREE.Color(0xc3d6e0) },
+  uGround: { value: new THREE.Color(0x8a6a45) },
+  uSunDir: { value: new THREE.Vector3(0.3, 0.35, 0.9).normalize() },
+  uSunColor: { value: new THREE.Color(0xffe0b0) },
+  uCloud: { value: new THREE.Color(0xf6f3ec) },
+  uTime: { value: 0 },
+};
+
+const SKY_VERT = `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SKY_FRAG = `
+varying vec3 vDir;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uCloud;
+uniform float uTime;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    v += a * noise(p);
+    p = p * 2.03 + 7.1;
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec3 dir = normalize(vDir);
+  float h = dir.y;
+
+  vec3 sky = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.62));
+  sky = mix(sky, uGround, smoothstep(0.0, 0.22, -h));
+
+  float sd = max(dot(dir, normalize(uSunDir)), 0.0);
+  sky += uSunColor * pow(sd, 1400.0) * 3.4;
+  sky += uSunColor * pow(sd, 16.0) * 0.42;
+  sky += uSunColor * pow(sd, 4.0) * 0.12;
+
+  vec2 cuv = dir.xz / max(h + 0.32, 0.12) * 1.1;
+  cuv += vec2(uTime * 0.006, uTime * 0.002);
+  float n1 = fbm(cuv * 1.35);
+  float n2 = fbm(cuv * 3.3 + 13.0);
+  float cl = smoothstep(0.44, 0.8, n1 * 0.62 + n2 * 0.46);
+  float fade = smoothstep(0.015, 0.32, h);
+  vec3 cloudCol = mix(uCloud * 0.68, uCloud, smoothstep(0.38, 0.85, n1));
+  cloudCol += uSunColor * pow(sd, 6.0) * 0.3;
+  sky = mix(sky, cloudCol, cl * fade * 0.92);
+
+  gl_FragColor = vec4(sky, 1.0);
+}
+`;
+
 function buildSky() {
   const domeRadius = 720;
-  const geo = new THREE.SphereGeometry(domeRadius, 40, 24);
-  const pos = geo.attributes.position;
-  const colors = [];
-  const horizon = new THREE.Color(0xf0dcbb);
-  const middle = new THREE.Color(0xd8bd99);
-  const zenith = new THREE.Color(0xa79497);
-  const tmp = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const t = clamp((pos.getY(i) / domeRadius + 1) / 2, 0, 1);
-    if (t < 0.5) tmp.copy(horizon).lerp(middle, t / 0.5);
-    else tmp.copy(middle).lerp(zenith, (t - 0.5) / 0.5);
-    colors.push(tmp.r, tmp.g, tmp.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-
-  const dome = new THREE.Mesh(
-    geo,
-    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
-  );
+  const geo = new THREE.SphereGeometry(domeRadius, 48, 32);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const dome = new THREE.Mesh(geo, mat);
   dome.renderOrder = -3;
+  dome.frustumCulled = false;
   scene.add(dome);
   skyDome = dome;
-
-  // солнце в дымке
-  const sunDir = new THREE.Vector3(0.72, 0.53, 0.48).normalize();
-  const sunPos = sunDir.clone().multiplyScalar(560);
-
-  const halo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: makeGlowTexture('rgba(255,246,225,1)', 'rgba(255,208,140,0.42)'),
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 0.6,
-      depthWrite: false,
-      fog: false,
-    })
-  );
-  halo.position.copy(sunPos);
-  halo.scale.set(240, 240, 1);
-  scene.add(halo);
-  skySunHalo = halo;
-
-  const core = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: makeGlowTexture('rgba(255,255,250,1)', 'rgba(255,235,190,0.6)'),
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-    })
-  );
-  core.position.copy(sunPos);
-  core.scale.set(78, 78, 1);
-  scene.add(core);
-  sunSprite = core;
-
+  sunSprite = null;
+  skySunHalo = null;
 }
 
 
@@ -392,7 +429,7 @@ let earthGlow = null;
 /* Земля в небе: настоящая карта, а не градиент */
 function buildEarth(img) {
   if (earthMesh) return;
-  const R = 46;
+  const R = 36;
   const tex = new THREE.Texture(img);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -400,7 +437,7 @@ function buildEarth(img) {
   EXT.earth = tex;
 
   const dir = new THREE.Vector3(-0.45, 0.42, -0.66).normalize();
-  const pos = dir.multiplyScalar(620);
+  const pos = dir.multiplyScalar(760);
 
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
@@ -442,7 +479,7 @@ function buildEarth(img) {
     })
   );
   earthGlow.position.copy(pos);
-  earthGlow.scale.set(R * 3.1, R * 3.1, 1);
+  earthGlow.scale.set(R * 3.4, R * 3.4, 1);
   scene.add(earthGlow);
 }
 
@@ -476,28 +513,6 @@ async function loadExternalAssets() {
     if ('environmentIntensity' in scene) scene.environmentIntensity = 1.15;
     pmrem.dispose();
 
-    // панорама заменяет градиентный купол и рисованное солнце
-    scene.background = t;
-    if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1.0;
-    if (skyDome) {
-      scene.remove(skyDome);
-      skyDome.geometry.dispose();
-      skyDome.material.dispose();
-      skyDome = null;
-    }
-    if (skySunHalo) {
-      scene.remove(skySunHalo);
-      skySunHalo.material.map.dispose();
-      skySunHalo.material.dispose();
-      skySunHalo = null;
-    }
-    if (sunSprite) {
-      scene.remove(sunSprite);
-      sunSprite.material.map.dispose();
-      sunSprite.material.dispose();
-      sunSprite = null;
-    }
-
     // солнце света ставим по азимуту солнца на панораме, высота 28°
     const phi = (0.822 - 0.5) * Math.PI * 2;
     const el = (28 * Math.PI) / 180;
@@ -511,43 +526,7 @@ async function loadExternalAssets() {
     sun.shadow.normalBias = 0.05;
   } catch (_) {}
 
-  // 2b. чистое небо (только облака и закат, без хлама) — как видимый фон
-  try {
-    const img = await loadImage('tex/sky-clean.jpg');
-    const t = new THREE.Texture(img);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.mapping = THREE.EquirectangularReflectionMapping;
-    t.needsUpdate = true;
-    scene.background = t;
-    if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1.0;
 
-    if (skyDome) {
-      scene.remove(skyDome);
-      skyDome.geometry.dispose();
-      skyDome.material.dispose();
-      skyDome = null;
-    }
-    if (skySunHalo) {
-      scene.remove(skySunHalo);
-      skySunHalo.material.dispose();
-      skySunHalo = null;
-    }
-    if (sunSprite) {
-      scene.remove(sunSprite);
-      sunSprite.material.dispose();
-      sunSprite = null;
-    }
-
-    // свет из того сектора неба, где на картинке яркое солнце
-    const phi2 = (0.28 - 0.5) * Math.PI * 2;
-    const el2 = (26 * Math.PI) / 180;
-    const D2 = 120;
-    SUN_OFFSET.set(
-      Math.cos(phi2) * Math.cos(el2) * D2,
-      Math.sin(el2) * D2,
-      Math.sin(phi2) * Math.cos(el2) * D2
-    );
-  } catch (_) {}
 
   // 3. Земля
   try {
@@ -950,23 +929,116 @@ function buildTerrain() {
   scene.add(rocks);
 }
 
-function makeMesaGeometry(width, height, rand) {
-  const sides = 6 + Math.floor(rand() * 4);
-  const geo = new THREE.CylinderGeometry(width * 0.46, width * 0.58, height, sides, 3);
-  const pos = geo.attributes.position;
-  const v = new THREE.Vector3();
-  const seed = rand() * 10;
+/* слоистая гора: ярусы, эрозионные промоины, осыпь у основания */
+function makeLayeredMesa(width, height, rand) {
+  const SEG = 14 + Math.floor(rand() * 6);
+  const LAYERS = 11;
+  const seed = rand() * 100;
 
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const hf = clamp(v.y / height + 0.5, 0, 1);
-    // мягкая эрозия: сдвиг по XZ, крыша почти ровная
-    const wob = Math.sin(v.x * 0.21 + seed) * Math.cos(v.z * 0.17 - seed) * 0.5 + Math.sin(v.y * 0.6) * 0.3;
-    const k = 1 + wob * (0.1 + (1 - hf) * 0.16);
-    pos.setXYZ(i, v.x * k, v.y + wob * 0.6, v.z * k);
+  const tiers = [];
+  for (let i = 0; i <= LAYERS; i++) {
+    const t = i / LAYERS;
+    // общий наклон + ступени-ярусы
+    let r = 1 - Math.pow(t, 0.92) * 0.34;
+    r *= 1 + Math.sin(t * 8.6 + seed) * 0.05;
+    r *= i % 3 === 0 ? 1.035 : 1;
+    tiers.push({ t, r });
   }
+
+  const pos = [];
+  const col = [];
+  const idx = [];
+  const rings = [];
+  const cBase = new THREE.Color(0xffffff);
+  const c = new THREE.Color();
+
+  for (let i = 0; i <= LAYERS; i++) {
+    const row = [];
+    const tier = tiers[i];
+    for (let j = 0; j < SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2;
+      // промоины: вертикальные и диагональные борозды
+      const groove =
+        Math.sin(a * 3.0 + seed + i * 0.35) * 0.055 +
+        Math.sin(a * 7.5 - seed * 2.0 + i * 0.14) * 0.03 +
+        (rand() - 0.5) * 0.045;
+      const rad = (width / 2) * tier.r * (1 + groove);
+      const y = tier.t * height + (rand() - 0.5) * 0.45;
+      row.push(pos.length / 3);
+      pos.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
+
+      // слои: чередование светлых и тёмных пластов
+      const band = 0.5 + 0.5 * Math.sin(tier.t * 24 + seed);
+      const shade = 0.72 + band * 0.34;
+      c.copy(cBase).multiplyScalar(shade);
+      col.push(c.r, c.g, c.b);
+    }
+    rings.push(row);
+  }
+
+  for (let i = 0; i < LAYERS; i++) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    for (let j = 0; j < SEG; j++) {
+      const j2 = (j + 1) % SEG;
+      idx.push(a[j], a[j2], b[j2]);
+      idx.push(a[j], b[j2], b[j]);
+    }
+  }
+
+  // плоская вершина
+  const topCenter = pos.length / 3;
+  pos.push(0, height, 0);
+  col.push(1, 1, 1);
+  const top = rings[LAYERS];
+  for (let j = 0; j < SEG; j++) {
+    idx.push(top[j], top[(j + 1) % SEG], topCenter);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
   geo.computeVertexNormals();
-  return geo;
+
+  // осыпь у подножия
+  const talus = new THREE.BufferGeometry();
+  const tPos = [];
+  const tCol = [];
+  const tIdx = [];
+  const TSEG = 18;
+  const rows = 4;
+  const tRows = [];
+  for (let i = 0; i <= rows; i++) {
+    const t = i / rows;
+    const r = (width / 2) * (1.55 - t * 0.62) * (1 + (rand() - 0.5) * 0.05);
+    const y = t * height * 0.16;
+    const row = [];
+    for (let j = 0; j < TSEG; j++) {
+      const a = (j / TSEG) * Math.PI * 2;
+      const rr = r * (1 + Math.sin(a * 5.0 + seed) * 0.05 + (rand() - 0.5) * 0.06);
+      row.push(tPos.length / 3);
+      tPos.push(Math.cos(a) * rr, y + (rand() - 0.5) * 0.3, Math.sin(a) * rr);
+      const sh = 0.86 + (rand() - 0.5) * 0.18;
+      tCol.push(sh, sh, sh);
+    }
+    tRows.push(row);
+  }
+  for (let i = 0; i < rows; i++) {
+    const a = tRows[i];
+    const b = tRows[i + 1];
+    for (let j = 0; j < TSEG; j++) {
+      const j2 = (j + 1) % TSEG;
+      tIdx.push(a[j], a[j2], b[j2]);
+      tIdx.push(a[j], b[j2], b[j]);
+    }
+  }
+  talus.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+  talus.setAttribute('color', new THREE.Float32BufferAttribute(tCol, 3));
+  talus.setIndex(tIdx);
+  talus.computeVertexNormals();
+
+  return { rock: geo, talus };
 }
 
 function buildMountains() {
@@ -983,16 +1055,32 @@ function buildMountains() {
   const nearMat = new THREE.MeshStandardMaterial({ color: 0xa8896b, roughness: 1, metalness: 0 });
   const farMat = new THREE.MeshStandardMaterial({ color: 0xc0a486, roughness: 1, metalness: 0 });
 
-  // дальние месы — плоские скалы в дымке
+  // дальние месы — слоистые скалы в дымке
   for (let i = 0; i < 16; i++) {
     const angle = (i / 16) * Math.PI * 2 + rand() * 0.28;
     const dist = 120 + rand() * 165;
     const height = 20 + rand() * 42;
     const width = 26 + rand() * 46;
-    const mesh = new THREE.Mesh(makeMesaGeometry(width, height, rand), dist > 150 ? farMat : nearMat);
-    mesh.position.set(Math.cos(angle) * dist, height / 2 - 7, Math.sin(angle) * dist);
-    mesh.rotation.y = rand() * Math.PI * 2;
-    scene.add(mesh);
+    const parts = makeLayeredMesa(width, height, rand);
+    const tint = dist > 150 ? 0xc0a486 : 0xa8896b;
+    const mat = new THREE.MeshStandardMaterial({
+      color: tint,
+      vertexColors: true,
+      roughness: 1,
+      metalness: 0,
+      flatShading: false,
+    });
+    const group = new THREE.Group();
+    const rock = new THREE.Mesh(parts.rock, mat);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    group.add(rock);
+    const talusMesh = new THREE.Mesh(parts.talus, mat);
+    talusMesh.receiveShadow = true;
+    group.add(talusMesh);
+    group.position.set(Math.cos(angle) * dist, -4, Math.sin(angle) * dist);
+    group.rotation.y = rand() * Math.PI * 2;
+    scene.add(group);
   }
 
   // ближние обломки-скалы по краю участка
@@ -2679,6 +2767,32 @@ function updateToolFx(dt, hit, cleaning) {
 /* ---------------- частицы ---------------- */
 /* два пула: пыль (обычное смешивание) и искры (аддитивное) */
 
+function makeDustSprite(size, blobs) {
+  const c = makeCanvas(size);
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+  const rand = mulberry32(blobs * 131 + size);
+  for (let i = 0; i < blobs; i++) {
+    const r = size * (0.14 + rand() * 0.2);
+    const cx = size / 2 + (rand() - 0.5) * size * 0.36;
+    const cy = size / 2 + (rand() - 0.5) * size * 0.36;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.85)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.34)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const dustSprite = makeDustSprite(64, 7);
+const sparkSprite = makeDustSprite(64, 3);
+
 function createPool(count, opts) {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
@@ -2697,6 +2811,8 @@ function createPool(count, opts) {
     sizeAttenuation: true,
     blending: opts.blending,
     fog: false,
+    map: opts.map || null,
+    alphaTest: 0.01,
   });
 
   const points = new THREE.Points(geo, mat);
@@ -2719,8 +2835,8 @@ function createPool(count, opts) {
   return { geo, mat, points, list, cursor: 0 };
 }
 
-const dustPool = createPool(420, { size: 0.17, opacity: 0.85, blending: THREE.NormalBlending });
-const sparkPool = createPool(260, { size: 0.13, opacity: 1, blending: THREE.AdditiveBlending });
+const dustPool = createPool(420, { size: 0.3, opacity: 0.62, blending: THREE.NormalBlending, map: dustSprite });
+const sparkPool = createPool(260, { size: 0.2, opacity: 0.9, blending: THREE.AdditiveBlending, map: sparkSprite });
 
 const _c = new THREE.Color();
 
@@ -3060,7 +3176,6 @@ function inputActive() {
 }
 
 function requestLock() {
-  if (lockBlocked) return;
   try {
     canvas.requestPointerLock();
   } catch (_) {
@@ -3778,6 +3893,13 @@ function animate() {
   // планета медленно вращается вокруг своей оси
   if (earthMesh) earthMesh.rotation.y += dt * 0.02;
 
+  // небо: солнце совпадает с направлением света, облака плывут, купол держится на камере
+  if (skyDome) {
+    skyUniforms.uSunDir.value.copy(SUN_OFFSET).normalize();
+    skyUniforms.uTime.value = t;
+    skyDome.position.set(camera.position.x, camera.position.y, camera.position.z);
+  }
+
   updateSun();
 
   if (sectorMountDirty) {
@@ -3858,12 +3980,15 @@ document.addEventListener('pointerlockerror', () => {
 
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || !running || shopOpen || mapOpen) return;
-  if (document.pointerLockElement !== canvas && !lockBlocked) {
+  if (document.pointerLockElement !== canvas) {
+    // пробуем вернуть захват мыши; если браузер откажет — работаем перетаскиванием
+    lockBlocked = false;
     requestLock();
+    dragging = true;
+    mouseDown = true;
     return;
   }
   mouseDown = true;
-  if (document.pointerLockElement !== canvas) dragging = true;
 });
 window.addEventListener('mouseup', () => {
   mouseDown = false;
@@ -3871,16 +3996,15 @@ window.addEventListener('mouseup', () => {
 });
 
 canvas.addEventListener('click', () => {
-  if (running && !shopOpen && !mapOpen && !lockBlocked && document.pointerLockElement !== canvas) {
+  if (running && !shopOpen && !mapOpen && document.pointerLockElement !== canvas) {
+    lockBlocked = false;
     requestLock();
   }
 });
 
 pauseScreen.addEventListener('click', () => {
-  if (lockBlocked) {
-    pauseScreen.classList.add('hidden');
-    return;
-  }
+  lockBlocked = false;
+  pauseScreen.classList.add('hidden');
   if (running) requestLock();
 });
 
