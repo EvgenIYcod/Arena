@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -158,11 +159,93 @@ renderer.toneMappingExposure = 0.92;
 const scene = new THREE.Scene();
 scene.fog = null;
 
-const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 1600);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 1600);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
 /* ---------------- пост-обработка ---------------- */
+
+/* ---- «фотографический» финальный пасс: дорожка от огней, грейд, зерно, виньетка ---- */
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uRes: { value: new THREE.Vector2(1, 1) },
+    uTime: { value: 0 },
+    uStreak: { value: 0.55 },
+    uGrain: { value: 0.016 },
+    uSat: { value: 0.9 },
+    uVignette: { value: 0.34 },
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+    'void main() {',
+    '  vUv = uv;',
+    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: [
+    'uniform sampler2D tDiffuse;',
+    'uniform vec2 uRes;',
+    'uniform float uTime;',
+    'uniform float uStreak;',
+    'uniform float uGrain;',
+    'uniform float uSat;',
+    'uniform float uVignette;',
+    'varying vec2 vUv;',
+    '',
+    'float hash(vec2 p) {',
+    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);',
+    '}',
+    '',
+    'void main() {',
+    '  vec2 uv = vUv;',
+    '  vec2 d = uv - 0.5;',
+    '  float r2 = dot(d, d);',
+    '  vec2 texel = 1.0 / uRes;',
+    '',
+    '  // 1. хроматическая аберрация: сильнее к краям кадра',
+    '  vec2 ca = d * (0.0008 + r2 * 0.0032);',
+    '  vec3 col;',
+    '  col.r = texture2D(tDiffuse, uv + ca).r;',
+    '  col.g = texture2D(tDiffuse, uv).g;',
+    '  col.b = texture2D(tDiffuse, uv - ca).b;',
+    '',
+    '  // 2. анаморфная дорожка от ярких источников (горизонтальный смаз)',
+    '  vec3 streak = vec3(0.0);',
+    '  float wsum = 0.0;',
+    '  for (int i = -6; i <= 6; i++) {',
+    '    float fi = float(i);',
+    '    float w = exp(-abs(fi) * 0.42);',
+    '    vec2 off = vec2(fi * texel.x * 26.0, 0.0);',
+    '    vec3 s = texture2D(tDiffuse, uv + off).rgb;',
+    '    float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));',
+    '    streak += s * w * smoothstep(0.8, 2.4, lum);',
+    '    wsum += w;',
+    '  }',
+    '  col += (streak / max(wsum, 0.001)) * uStreak;',
+    '',
+    '  // 3. грейд: чуть меньше насыщенности, подъём чёрного, холодные тени',
+    '  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));',
+    '  col = mix(vec3(l), col, uSat);',
+    '  col += vec3(0.0032, 0.0032, 0.0042);',
+    '  col += vec3(-0.004, 0.0, 0.006) * (1.0 - smoothstep(0.0, 0.45, l));',
+    '',
+    '  // 4. виньетка',
+    '  float vig = 1.0 - smoothstep(0.34, 0.98, length(d) * 1.22);',
+    '  col *= mix(1.0, vig, uVignette);',
+    '',
+    '  // 5. зерно плёнки',
+    '  float g = hash(uv * uRes + vec2(uTime * 63.0, uTime * 37.0)) - 0.5;',
+    '  col += g * uGrain;',
+    '',
+    '  gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);',
+    '}',
+  ].join('\n'),
+};
+
+let gradePass = null;
+let postEnabled = !/[?&]nopost\b/.test(location.search);
+
 let composer = null;
 let bloomPass = null;
 try {
@@ -173,8 +256,11 @@ try {
   composer = new EffectComposer(renderer, rt);
   composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.55, 0.95);
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.62, 0.88);
   composer.addPass(bloomPass);
+  gradePass = new ShaderPass(GradeShader);
+  gradePass.uniforms.uRes.value.set(window.innerWidth, window.innerHeight);
+  composer.addPass(gradePass);
   composer.addPass(new OutputPass());
 } catch (err) {
   composer = null;
@@ -351,7 +437,7 @@ void main() {
 
   float sd = max(dot(dir, normalize(uSunDir)), 0.0);
   sky += uSunColor * pow(sd, 1400.0) * 3.4;
-  sky += uSunColor * pow(sd, 16.0) * 0.42;
+  sky += uSunColor * pow(sd, 16.0) * 0.3;
   sky += uSunColor * pow(sd, 4.0) * 0.12;
 
   vec2 cuv = dir.xz / max(h + 0.32, 0.12) * 1.1;
@@ -362,7 +448,7 @@ void main() {
   float fade = smoothstep(0.015, 0.32, h);
   vec3 cloudCol = mix(uCloud * 0.68, uCloud, smoothstep(0.38, 0.85, n1));
   cloudCol += uSunColor * pow(sd, 6.0) * 0.3;
-  sky = mix(sky, cloudCol, cl * fade * 0.92);
+  sky = mix(sky, cloudCol, cl * fade * 0.62);
 
   gl_FragColor = vec4(sky, 1.0);
 }
@@ -4259,7 +4345,9 @@ function animate() {
     }
   }
 
-  if (composer) {
+  if (gradePass) gradePass.uniforms.uTime.value = t;
+
+  if (composer && postEnabled) {
     try {
       composer.render();
     } catch (err) {
@@ -4281,6 +4369,7 @@ function onResize() {
   if (composer) {
     composer.setSize(w, h);
     if (bloomPass) bloomPass.setSize(w, h);
+    if (gradePass) gradePass.uniforms.uRes.value.set(w, h);
   }
 }
 window.addEventListener('resize', onResize);
@@ -4394,6 +4483,14 @@ document.addEventListener('keydown', (e) => {
   }
 
   keys.add(e.code);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyP' || shopOpen || mapOpen) return;
+  postEnabled = !postEnabled;
+  try {
+    showBanner('Пост-обработка: ' + (postEnabled ? 'вкл' : 'выкл'), 1100);
+  } catch (_) {}
 });
 
 document.addEventListener('keyup', (e) => keys.delete(e.code));
