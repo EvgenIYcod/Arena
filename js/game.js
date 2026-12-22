@@ -392,7 +392,7 @@ let earthGlow = null;
 /* Земля в небе: настоящая карта, а не градиент */
 function buildEarth(img) {
   if (earthMesh) return;
-  const R = 74;
+  const R = 46;
   const tex = new THREE.Texture(img);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -498,7 +498,7 @@ async function loadExternalAssets() {
       sunSprite = null;
     }
 
-    // солнце света ставим по азимуту солнца на панораме (u = 0.822), высота 28°
+    // солнце света ставим по азимуту солнца на панораме, высота 28°
     const phi = (0.822 - 0.5) * Math.PI * 2;
     const el = (28 * Math.PI) / 180;
     const D = 120;
@@ -509,6 +509,44 @@ async function loadExternalAssets() {
     );
     sun.intensity = 3.1;
     sun.shadow.normalBias = 0.05;
+  } catch (_) {}
+
+  // 2b. чистое небо (только облака и закат, без хлама) — как видимый фон
+  try {
+    const img = await loadImage('tex/sky-clean.jpg');
+    const t = new THREE.Texture(img);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.mapping = THREE.EquirectangularReflectionMapping;
+    t.needsUpdate = true;
+    scene.background = t;
+    if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1.0;
+
+    if (skyDome) {
+      scene.remove(skyDome);
+      skyDome.geometry.dispose();
+      skyDome.material.dispose();
+      skyDome = null;
+    }
+    if (skySunHalo) {
+      scene.remove(skySunHalo);
+      skySunHalo.material.dispose();
+      skySunHalo = null;
+    }
+    if (sunSprite) {
+      scene.remove(sunSprite);
+      sunSprite.material.dispose();
+      sunSprite = null;
+    }
+
+    // свет из того сектора неба, где на картинке яркое солнце
+    const phi2 = (0.28 - 0.5) * Math.PI * 2;
+    const el2 = (26 * Math.PI) / 180;
+    const D2 = 120;
+    SUN_OFFSET.set(
+      Math.cos(phi2) * Math.cos(el2) * D2,
+      Math.sin(el2) * D2,
+      Math.sin(phi2) * Math.cos(el2) * D2
+    );
   } catch (_) {}
 
   // 3. Земля
@@ -1187,6 +1225,28 @@ function buildScrapHeaps() {
 const dirt = new Float32Array(DIRT_RES * DIRT_RES).fill(1);
 const DIRT_TOTAL = dirt.length;
 let dirtRemaining = DIRT_TOTAL;
+
+/* площадка приёмки всегда стоит на чистом песке — под ней нет слоя грязи */
+function clearDepotArea() {
+  const R = DEPOT_RADIUS + 0.8;
+  const rc = Math.ceil(R / CELL_SIZE);
+  const cx = Math.floor((DEPOT_POS.x + HALF) / CELL_SIZE);
+  const cz = Math.floor((DEPOT_POS.z + HALF) / CELL_SIZE);
+  for (let iz = cz - rc; iz <= cz + rc; iz++) {
+    if (iz < 0 || iz >= DIRT_RES) continue;
+    for (let ix = cx - rc; ix <= cx + rc; ix++) {
+      if (ix < 0 || ix >= DIRT_RES) continue;
+      const dx = (ix + 0.5) * CELL_SIZE - HALF - DEPOT_POS.x;
+      const dz = (iz + 0.5) * CELL_SIZE - HALF - DEPOT_POS.z;
+      if (dx * dx + dz * dz > R * R) continue;
+      const i = iz * DIRT_RES + ix;
+      if (dirt[i] > 0) {
+        dirtRemaining -= dirt[i];
+        dirt[i] = 0;
+      }
+    }
+  }
+}
 let dirtBaseCanvas = null;
 let dirtCanvas = null;
 let dirtCtx = null;
@@ -1398,9 +1458,41 @@ function updateCrust(recomputeNormals) {
 }
 
 /* форма слоя задаётся геометрией, поэтому текстуру грязи перекрашивать не нужно */
+const MAP_DIRT_RES = 256;
+let mapDirtCanvas = null;
+let mapDirtCtx = null;
+let mapDirtImg = null;
+
+function updateMapDirt() {
+  if (!mapDirtCanvas) {
+    mapDirtCanvas = document.createElement('canvas');
+    mapDirtCanvas.width = mapDirtCanvas.height = MAP_DIRT_RES;
+    mapDirtCtx = mapDirtCanvas.getContext('2d');
+    mapDirtImg = mapDirtCtx.createImageData(MAP_DIRT_RES, MAP_DIRT_RES);
+  }
+  const S = MAP_DIRT_RES;
+  const d = mapDirtImg.data;
+  const step = DIRT_RES / S;
+  for (let y = 0; y < S; y++) {
+    const sz = Math.min(DIRT_RES - 1, (y * step) | 0);
+    for (let x = 0; x < S; x++) {
+      const sx = Math.min(DIRT_RES - 1, (x * step) | 0);
+      const v = dirt[sz * DIRT_RES + sx];
+      const i = (y * S + x) * 4;
+      d[i] = 62;
+      d[i + 1] = 44;
+      d[i + 2] = 26;
+      d[i + 3] = v > 0.02 ? Math.round(70 + v * 150) : 0;
+    }
+  }
+  mapDirtCtx.putImageData(mapDirtImg, 0, 0);
+  mapData.dirtImage = mapDirtCanvas;
+}
+
 function updateDirtTexture() {
   dirtDirty = false;
   sectorMountDirty = true;
+  updateMapDirt();
   crustTimer += 1;
   updateCrust(crustTimer % 2 === 0);
 }
@@ -1680,13 +1772,15 @@ function buildGarbage() {
 
 /* ---------------- база ---------------- */
 let depotGroup;
+let depotBaseY = 0;
 let hologram;
 let hologramRing;
 const glowMats = [];
 
 function buildDepot() {
   depotGroup = new THREE.Group();
-  depotGroup.position.set(DEPOT_POS.x, heightAt(DEPOT_POS.x, DEPOT_POS.z) + CRUST, DEPOT_POS.z);
+  depotBaseY = heightAt(DEPOT_POS.x, DEPOT_POS.z);
+  depotGroup.position.set(DEPOT_POS.x, depotBaseY, DEPOT_POS.z);
 
   const pad = new THREE.Mesh(
     new THREE.CylinderGeometry(3.4, 3.62, 0.34, 64),
@@ -3088,6 +3182,9 @@ function load() {
   }
 
   if (typeof data.dirt === 'string' && data.dirt) decodeDirt(data.dirt);
+  // площадка приёмки должна быть чистой и в старых сохранениях
+  clearDepotArea();
+  computeSectorStats();
 
   if (Array.isArray(data.garbage) && data.garbage.length === garbageItems.length) {
     garbageItems.forEach((g, i) => {
@@ -3194,7 +3291,7 @@ function collectMapData() {
   mapData.player.z = player.pos.z;
   mapData.player.yaw = player.yaw;
   mapData.garbage = garbageItems;
-  mapData.dirtImage = dirtCanvas;
+  mapData.dirtImage = mapDirtCanvas;
   mapData.cleanedPercent = cleanedPercent();
   mapData.sectorStats = sectorStats;
   mapData.sectors = SECTORS;
@@ -3485,7 +3582,9 @@ function updatePlayer(dt) {
     player.pos.z *= k;
   }
 
-  const ground = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
+  let ground = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
+  // площадка приёмки — твёрдая: на неё можно зайти, но не провалиться внутрь
+  if (dCenter < 3.42) ground = Math.max(ground, depotBaseY + 0.36);
   if (player.pos.y <= ground) {
     player.pos.y = ground;
     player.vel.y = 0;
@@ -3884,6 +3983,8 @@ document.getElementById('btn-reset').addEventListener('click', () => {
   computeSectorStats();
   dirt.fill(1);
   dirtRemaining = DIRT_TOTAL;
+  clearDepotArea();
+  computeSectorStats();
   updateDirtTexture();
   updateToolModel();
   for (const g of garbageItems) {
@@ -3917,6 +4018,8 @@ try {
 } catch (_) {
   TEX.hazard = null;
 }
+
+clearDepotArea();
 
 buildSky();
 buildTerrain();
