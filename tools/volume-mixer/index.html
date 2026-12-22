@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Микшер громкости - скачать</title>
+<style>
+  :root{
+    --bg:#141416; --card:#1e1e22; --row:#26262b; --fg:#ececed;
+    --dim:#9b9ba6; --acc:#ffb43c; --ok:#5fbf7a;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:28px 18px 60px; background:var(--bg); color:var(--fg);
+    font:16px/1.55 -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  .wrap{max-width:760px; margin:0 auto}
+  h1{font-size:28px; margin:0 0 6px; letter-spacing:.2px}
+  .sub{color:var(--dim); margin:0 0 26px}
+  h2{font-size:19px; margin:34px 0 12px; color:var(--acc)}
+  p{margin:10px 0}
+  .dl{display:grid; gap:12px; grid-template-columns:1fr; margin:18px 0 8px}
+  @media(min-width:620px){ .dl{grid-template-columns:1fr 1fr} }
+  a.btn{
+    display:flex; align-items:center; gap:12px; padding:14px 16px;
+    background:var(--card); border:1px solid #33333a; border-radius:12px;
+    color:var(--fg); text-decoration:none; transition:.15s;
+  }
+  a.btn:hover{border-color:var(--acc); background:#26262c}
+  a.btn b{display:block; font-size:16px}
+  a.btn span{color:var(--dim); font-size:13px}
+  .num{
+    flex:0 0 30px; height:30px; border-radius:8px; background:var(--acc); color:#1a1a1a;
+    font-weight:700; display:flex; align-items:center; justify-content:center;
+  }
+  ol{padding-left:22px} li{margin:8px 0}
+  code{background:var(--row); padding:2px 6px; border-radius:5px; font-size:14px}
+  .note{
+    background:var(--row); border-left:3px solid var(--acc); border-radius:8px;
+    padding:12px 14px; margin:16px 0; color:#d7d7dc;
+  }
+  .note.warn{border-left-color:#c0392b}
+  .muted{color:var(--dim); font-size:14px}
+  table{border-collapse:collapse; width:100%; margin:12px 0; font-size:15px}
+  td{padding:7px 10px; border-bottom:1px solid #2e2e34; vertical-align:top}
+  td:first-child{color:var(--acc); white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Микшер громкости</h1>
+  <p class="sub">Общая громкость и громкость каждого приложения отдельно. Windows 10/11.</p>
+
+  <h2>1. Скачай два файла</h2>
+  <div class="dl">
+    <a class="btn" href="RUN.bat" download>
+      <i class="num">1</i>
+      <span><b>RUN.bat</b><span>запуск в один клик</span></span>
+    </a>
+    <a class="btn" href="VolumeMixer.py" download>
+      <i class="num">2</i>
+      <span><b>VolumeMixer.py</b><span>сама программа</span></span>
+    </a>
+  </div>
+  <p class="muted">Оба файла положи в одну папку, например <code>C:\Мои_проги\Микшер</code>.
+  Не запускай из архива - сначала распакуй.</p>
+
+  <h2>2. Поставь Python (один раз)</h2>
+  <ol>
+    <li>Открой <a href="https://www.python.org/downloads/windows/" style="color:var(--acc)">python.org/downloads/windows</a></li>
+    <li>Скачай <b>Windows installer (64-bit)</b> и запусти.</li>
+    <li>В первом окне установки поставь галочку <b>Add python.exe to PATH</b>.</li>
+  </ol>
+  <div class="note">Если Python уже стоит - этот шаг пропускай.</div>
+
+  <h2>3. Запусти RUN.bat</h2>
+  <p>Двойной клик. При первом запуске он сам поставит библиотеку для доступа к звуку
+  (полминуты, нужен интернет), потом откроется окно микшера.</p>
+
+  <h2>Что внутри окна</h2>
+  <table>
+    <tr><td>Ползунок сверху</td><td>общая громкость устройства вывода</td></tr>
+    <tr><td>Кнопка M</td><td>включить/выключить звук (общий или у приложения)</td></tr>
+    <tr><td>Список ниже</td><td>каждое приложение со своей громкостью, обновляется сам</td></tr>
+    <tr><td>Устройство</td><td>переключение колонки / наушники / HDMI</td></tr>
+    <tr><td>Звук Windows</td><td>открыть системные настройки звука</td></tr>
+  </table>
+
+  <div class="note">Хочешь ярлык на рабочем столе: правый клик по <code>RUN.bat</code> →
+  Отправить → Рабочий стол (создать ярлык). Автозапуск: <code>Win+R</code> →
+  <code>shell:startup</code> → положить ярлык туда.</div>
+
+  <h2>Если что-то не так</h2>
+  <div class="note warn">
+    <b>«Python не найден»</b> - не было галочки Add python.exe to PATH. Переустанови Python с ней.<br><br>
+    <b>«Не хватает библиотеки pycaw»</b> - открой командную строку в папке и выполни
+    <code>python -m pip install pycaw</code>, потом снова RUN.bat.<br><br>
+    <b>Ползунок не двигает звук у программы</b> - она не отдаёт громкость системе. Ограничение Windows.
+  </div>
+  <p class="muted">Любую ошибку просто пришли текстом - поправлю.</p>
+
+  <h2>Альтернатива без Python</h2>
+  <p class="muted">Тот самый EarTrumpet из Microsoft Store - бесплатный и открытый
+  (<a href="https://github.com/File-New-Project/EarTrumpet" style="color:var(--acc)">исходники</a>).
+  Мой микшер нужен, если Store недоступен, не хочется ставить приложение из магазина
+  или нужны свои правки.</p>
+
+</div>
+</body>
+</html>
