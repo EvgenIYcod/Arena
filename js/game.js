@@ -74,6 +74,7 @@ const state = {
   money: 0,
   bag: 0,
   toolLevel: 0,
+  activeTool: 0,
   bagLevel: 0,
   bootsLevel: 0,
   scrap: 0,
@@ -81,9 +82,28 @@ const state = {
 };
 
 const capacity = () => BAG.values[state.bagLevel];
-const toolTier = (lvl = state.toolLevel) => (lvl < 3 ? 0 : lvl < 6 ? 1 : 2);
-const toolRadius = () => TOOL.radius[state.toolLevel];
-const toolPower = () => TOOL.power[state.toolLevel];
+const tierOfLevel = (lvl) => (lvl < 3 ? 0 : lvl < 6 ? 1 : 2);
+const unlockedTier = () => tierOfLevel(state.toolLevel);
+/* текущий инструмент выбирается игроком среди открытых */
+const toolTier = () => clamp(state.activeTool | 0, 0, unlockedTier());
+/* внутри каждого инструмента свои три уровня прокачки */
+const toolSubLevel = () => clamp(state.toolLevel - toolTier() * 3, 0, 2);
+const toolIndex = () => toolTier() * 3 + toolSubLevel();
+const toolRadius = () => TOOL.radius[toolIndex()];
+const toolPower = () => TOOL.power[toolIndex()];
+
+function selectTool(i) {
+  if (i < 0 || i > 2) return;
+  if (i > unlockedTier()) {
+    showBanner(`${TOOL.names[i]} ещё не открыт`, 1400);
+    return;
+  }
+  if (state.activeTool === i) return;
+  state.activeTool = i;
+  updateToolModel();
+  updateHUD(1);
+  showBanner(`${TOOL.names[i]} · ур. ${toolSubLevel() + 1}/3`, 1200);
+}
 
 /* ---------------- DOM ---------------- */
 const canvas = document.getElementById('scene');
@@ -107,6 +127,11 @@ const compassTrack = document.getElementById('compass-track');
 const invDirtEl = document.getElementById('inv-dirt');
 const invScrapEl = document.getElementById('inv-scrap');
 const slotEls = Array.from(document.querySelectorAll('#tool-slots .slot'));
+slotEls.forEach((el, i) => {
+  el.addEventListener('click', () => {
+    if (running) selectTool(i);
+  });
+});
 const minimapCanvas = document.getElementById('minimap');
 const bigmapScreen = document.getElementById('bigmap');
 const bigmapCanvas = document.getElementById('bigmap-canvas');
@@ -260,6 +285,8 @@ function makeGlowTexture(inner, outer) {
 
 let motes = null;
 let sunSprite = null;
+let skyDome = null;
+let skySunHalo = null;
 
 function buildSky() {
   const domeRadius = 720;
@@ -285,6 +312,7 @@ function buildSky() {
   );
   dome.renderOrder = -3;
   scene.add(dome);
+  skyDome = dome;
 
   // солнце в дымке
   const sunDir = new THREE.Vector3(0.72, 0.53, 0.48).normalize();
@@ -303,6 +331,7 @@ function buildSky() {
   halo.position.copy(sunPos);
   halo.scale.set(240, 240, 1);
   scene.add(halo);
+  skySunHalo = halo;
 
   const core = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -363,7 +392,7 @@ let earthGlow = null;
 /* Земля в небе: настоящая карта, а не градиент */
 function buildEarth(img) {
   if (earthMesh) return;
-  const R = 168;
+  const R = 74;
   const tex = new THREE.Texture(img);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -413,7 +442,7 @@ function buildEarth(img) {
     })
   );
   earthGlow.position.copy(pos);
-  earthGlow.scale.set(R * 3.6, R * 3.6, 1);
+  earthGlow.scale.set(R * 3.1, R * 3.1, 1);
   scene.add(earthGlow);
 }
 
@@ -433,19 +462,53 @@ async function loadExternalAssets() {
     EXT.metalNormal.needsUpdate = true;
   } catch (_) {}
 
-  // 2. панорама закатной свалки -> отражения на металле
+  // 2. панорама закатной свалки: и небо, и отражения
   try {
     const img = await loadImage('tex/sky-pano.jpg');
     const t = new THREE.Texture(img);
     t.colorSpace = THREE.SRGBColorSpace;
     t.mapping = THREE.EquirectangularReflectionMapping;
     t.needsUpdate = true;
+
     const pmrem = new THREE.PMREMGenerator(renderer);
     const rt = pmrem.fromEquirectangular(t);
     scene.environment = rt.texture;
     if ('environmentIntensity' in scene) scene.environmentIntensity = 1.15;
     pmrem.dispose();
-    t.dispose();
+
+    // панорама заменяет градиентный купол и рисованное солнце
+    scene.background = t;
+    if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1.0;
+    if (skyDome) {
+      scene.remove(skyDome);
+      skyDome.geometry.dispose();
+      skyDome.material.dispose();
+      skyDome = null;
+    }
+    if (skySunHalo) {
+      scene.remove(skySunHalo);
+      skySunHalo.material.map.dispose();
+      skySunHalo.material.dispose();
+      skySunHalo = null;
+    }
+    if (sunSprite) {
+      scene.remove(sunSprite);
+      sunSprite.material.map.dispose();
+      sunSprite.material.dispose();
+      sunSprite = null;
+    }
+
+    // солнце света ставим по азимуту солнца на панораме (u = 0.822), высота 28°
+    const phi = (0.822 - 0.5) * Math.PI * 2;
+    const el = (28 * Math.PI) / 180;
+    const D = 120;
+    SUN_OFFSET.set(
+      Math.cos(phi) * Math.cos(el) * D,
+      Math.sin(el) * D,
+      Math.sin(phi) * Math.cos(el) * D
+    );
+    sun.intensity = 3.1;
+    sun.shadow.normalBias = 0.05;
   } catch (_) {}
 
   // 3. Земля
@@ -474,27 +537,58 @@ async function loadExternalAssets() {
     EXT.stencil.needsUpdate = true;
   } catch (_) {}
 
-  // 5. табличка на приёмку
+  // 5. табличка на приёмку: обрезаем серый фон вокруг пластины
   try {
     const img = await loadImage('tex/sign-hazard.jpg');
-    const tex = new THREE.Texture(img);
+    const cut = 0.88;
+    const cw = Math.round(img.width * cut);
+    const ch = Math.round(img.height * cut);
+    const cv = document.createElement('canvas');
+    cv.width = cw;
+    cv.height = ch;
+    cv.getContext('2d').drawImage(
+      img,
+      (img.width - cw) / 2,
+      (img.height - ch) / 2,
+      cw,
+      ch,
+      0,
+      0,
+      cw,
+      ch
+    );
+    const tex = new THREE.Texture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
     tex.needsUpdate = true;
     EXT.sign = tex;
+
     if (depotGroup) {
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.72, metalness: 0.35 });
-      const geo = new THREE.PlaneGeometry(1.45, 0.96);
-      for (const cfg of [
-        [0.99, 0, 0, 0],
-        [-0.99, 0, Math.PI, 0],
-        [0, 0.99, Math.PI / 2, 0],
-        [0, -0.99, -Math.PI / 2, 0],
-      ]) {
-        const plate = new THREE.Mesh(geo, mat);
-        plate.position.set(cfg[0], 1.2, cfg[1]);
-        plate.rotation.y = cfg[2];
-        depotGroup.add(plate);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.72,
+        metalness: 0.35,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      const W = 0.62;
+      const H = W * (ch / cw);
+      const geo = new THREE.PlaneGeometry(W, H);
+      const faces = [
+        [0, 0.985, 0],
+        [0, -0.985, Math.PI],
+        [0.985, 0, Math.PI / 2],
+        [-0.985, 0, -Math.PI / 2],
+      ];
+      for (const [ox, oz, ry] of faces) {
+        // по две пластины на грань: повыше и пониже
+        for (const y of [1.62, 1.32]) {
+          const plate = new THREE.Mesh(geo, mat);
+          plate.position.set(ox, y, oz);
+          plate.rotation.y = ry;
+          depotGroup.add(plate);
+        }
       }
     }
   } catch (_) {}
@@ -2960,6 +3054,7 @@ function save() {
     money: Math.round(state.money),
     bag: Math.round(state.bag * 100) / 100,
     toolLevel: state.toolLevel,
+    activeTool: state.activeTool,
     bagLevel: state.bagLevel,
     bootsLevel: state.bootsLevel,
     scrap: state.scrap,
@@ -2984,6 +3079,7 @@ function load() {
   state.money = Number(data.money) || 0;
   state.bag = clamp(Number(data.bag) || 0, 0, 100000);
   state.toolLevel = clamp(Number(data.toolLevel) || 0, 0, TOOL.costs.length - 1);
+  state.activeTool = clamp(Number(data.activeTool) || 0, 0, unlockedTier());
   state.bagLevel = clamp(Number(data.bagLevel) || 0, 0, BAG.values.length - 1);
   state.bootsLevel = clamp(Number(data.bootsLevel) || 0, 0, BOOTS.values.length - 1);
   state.scrap = clamp(Number(data.scrap) || 0, 0, 100000);
@@ -3038,7 +3134,7 @@ function updateHUD(dt) {
   bagFill.style.width = `${clamp((state.bag / cap) * 100, 0, 100)}%`;
   bagFill.classList.toggle('full', state.bag >= cap - 0.5);
   bagText.textContent = `${Math.min(cap, Math.ceil(state.bag))} / ${cap}`;
-  toolNameEl.textContent = `${TOOL.names[toolTier()]} · ур. ${state.toolLevel + 1}/${TOOL.costs.length}`;
+  toolNameEl.textContent = `${TOOL.names[toolTier()]} · ур. ${toolSubLevel() + 1}/3`;
 
   hudTimer += dt;
   if (hudTimer < 0.1) return;
@@ -3057,9 +3153,10 @@ function updateHUD(dt) {
   progressFill.style.width = `${clamp(csProgress * 100, 0, 100)}%`;
 
   const tierNow = toolTier();
+  const unlocked = unlockedTier();
   for (let i = 0; i < slotEls.length; i++) {
     slotEls[i].classList.toggle('on', i === tierNow);
-    slotEls[i].classList.toggle('locked', i > tierNow);
+    slotEls[i].classList.toggle('locked', i > unlocked);
   }
 
   if (compassTrack) {
@@ -3185,10 +3282,10 @@ function renderShop() {
   // --- инструмент ---
   const lvl = state.toolLevel;
   const maxLvl = TOOL.costs.length - 1;
-  const tier = toolTier(lvl);
+  const tier = tierOfLevel(lvl);
   const isMaxTool = lvl >= maxLvl;
   const toolCost = isMaxTool ? 0 : TOOL.costs[lvl + 1];
-  const nextTierIndex = !isMaxTool ? toolTier(lvl + 1) : tier;
+  const nextTierIndex = !isMaxTool ? tierOfLevel(lvl + 1) : tier;
   const unlocks = !isMaxTool && nextTierIndex > tier;
   const nextLine = isMaxTool
     ? 'Все инструменты прокачаны'
@@ -3262,16 +3359,17 @@ function buy(kind) {
     const cost = TOOL.costs[lvl + 1];
     if (state.money < cost) return sfxDeny();
     state.money -= cost;
-    const prevTier = toolTier(lvl);
+    const prevTier = tierOfLevel(lvl);
     state.toolLevel = lvl + 1;
-    const newTier = toolTier();
+    const newTier = tierOfLevel(state.toolLevel);
     if (newTier !== prevTier) {
+      state.activeTool = newTier;
       updateToolModel();
       sfxUnlock();
-      showBanner(`Новый инструмент: ${TOOL.names[newTier]}`, 3200);
+      showBanner(`Новый инструмент: ${TOOL.names[newTier]} — клавиши 1/2/3`, 3800);
     } else {
       sfxBuy();
-      showBanner(`Инструмент → ур. ${state.toolLevel + 1}`);
+      showBanner(`${TOOL.names[toolTier()]} → ур. ${toolSubLevel() + 1}/3`);
     }
   } else if (kind === 'bag') {
     const lvl = state.bagLevel;
@@ -3578,6 +3676,9 @@ function animate() {
     toolRings[i].rotation.z += dt * (1.1 + i * 0.35);
   }
 
+  // планета медленно вращается вокруг своей оси
+  if (earthMesh) earthMesh.rotation.y += dt * 0.02;
+
   updateSun();
 
   if (sectorMountDirty) {
@@ -3690,6 +3791,21 @@ document.getElementById('btn-map-open').addEventListener('click', () => {
 document.getElementById('btn-map-close').addEventListener('click', () => toggleMap(false));
 
 document.addEventListener('keydown', (e) => {
+  if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+    if (running && !shopOpen) {
+      e.preventDefault();
+      selectTool(Number(e.code.slice(5)) - 1);
+      return;
+    }
+  }
+  if (e.code === 'Numpad1' || e.code === 'Numpad2' || e.code === 'Numpad3') {
+    if (running && !shopOpen) {
+      e.preventDefault();
+      selectTool(Number(e.code.slice(6)) - 1);
+      return;
+    }
+  }
+
   if (e.code === 'KeyM' && running && !shopOpen) {
     e.preventDefault();
     toggleMap();
