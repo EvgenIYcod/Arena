@@ -1049,7 +1049,7 @@ function makeCrag(rBase, height, rand, tintHex, dustHex) {
   for (let f = 0; f < pArr.length; f += 9) {
     const ny = nArr[f + 1];
     const lit = 0.62 + 0.38 * clamp(ny * 0.5 + 0.5, 0, 1);
-    c.copy(rock).multiplyScalar(1.22 * lit * (0.88 + rand() * 0.22));
+    c.copy(rock).multiplyScalar(lit * (0.88 + rand() * 0.22));
     const dk = clamp((ny - 0.4) / 0.45, 0, 1);
     c.lerp(dust, dk * 0.8);
     for (let k = 0; k < 3; k++) {
@@ -1082,10 +1082,7 @@ function getRockMats() {
   // фото текстуры: реальная лунная поверхность (NASA/USGS, public domain)
   // из examples/textures/planets/moon_1024.jpg репозитория three.js.
   // Осветлена до 0.52..1.0, чтобы работать картой деталей, а цвет давали вершинные цвета.
-  const map = new THREE.TextureLoader().load('tex/moon-rock.jpg');
-  map.wrapS = map.wrapT = THREE.MirroredRepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = maxAniso;
+  const map = texFrom(rk.map, 1, true);
   rockMats = {
     map,
     normalMap,
@@ -4084,12 +4081,14 @@ function updateCleaning(dt) {
 /* ---------------- цикл ---------------- */
 const clock = new THREE.Clock();
 let autosaveTimer = 0;
+let frameErrShown = false;
 
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
 
+  try {
   updatePlayer(dt);
   updateCleaning(dt);
   updatePools(dt, nozzleWorld);
@@ -4155,6 +4154,13 @@ function animate() {
   if (autosaveTimer > 8) {
     autosaveTimer = 0;
     save();
+  }
+
+  } catch (err) {
+    if (!frameErrShown) {
+      frameErrShown = true;
+      reportError('Кадр: ' + (err && (err.stack || err.message || err)));
+    }
   }
 
   if (composer) {
@@ -4378,11 +4384,23 @@ try {
 clearDepotArea();
 
 buildSky();
-buildTerrain();
-buildScrapHeaps();
-buildMountains();
-buildDirt();
-buildGarbage();
+const reportError = (msg) => {
+  console.error('[error]', msg);
+  if (window.__err) window.__err(msg);
+};
+const safeBuild = (name, fn) => {
+  try {
+    fn();
+  } catch (err) {
+    reportError('Сборка «' + name + '»: ' + (err && (err.stack || err.message || err)));
+  }
+};
+
+safeBuild('terrain', buildTerrain);
+safeBuild('scrapHeaps', buildScrapHeaps);
+safeBuild('mountains', buildMountains);
+safeBuild('dirt', buildDirt);
+safeBuild('garbage', buildGarbage);
 loadPolyforkProps();
 buildDepot();
 buildTool();
