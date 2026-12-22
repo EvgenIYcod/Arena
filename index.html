@@ -15,6 +15,44 @@
 </script>
 </head>
 <body>
+<!-- Диагностика: любая ошибка JS или промиса всплывает плашкой сверху,
+     чтобы её было видно на скриншоте, а не только в консоли. -->
+<style>
+  #errbox {
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 0;
+    z-index: 99999;
+    background: rgba(120, 22, 10, 0.95);
+    color: #fff;
+    font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+    padding: 8px 12px;
+    white-space: pre-wrap;
+    max-height: 42vh;
+    overflow: auto;
+  }
+</style>
+<div id="errbox"></div>
+<script>
+  (function () {
+    function show(msg) {
+      var el = document.getElementById('errbox');
+      if (!el) return;
+      el.style.display = 'block';
+      el.textContent = String(msg).slice(0, 900);
+    }
+    window.__err = show;
+    window.addEventListener('error', function (e) {
+      show('JS: ' + (e.message || e.error) + ' @ ' + (e.filename || '') + ':' + (e.lineno || ''));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e.reason;
+      show('Promise: ' + (r && (r.stack || r.message || r)));
+    });
+  })();
+</script>
 <canvas id="scene"></canvas>
 <div id="vignette"></div>
 
