@@ -289,12 +289,12 @@ let skyDome = null;
 let skySunHalo = null;
 
 const skyUniforms = {
-  uZenith: { value: new THREE.Color(0x40608f) },
-  uHorizon: { value: new THREE.Color(0xf3b478) },
+  uZenith: { value: new THREE.Color(0x2f6ba8) },
+  uHorizon: { value: new THREE.Color(0xc3d6e0) },
   uGround: { value: new THREE.Color(0x8a6a45) },
   uSunDir: { value: new THREE.Vector3(0.3, 0.35, 0.9).normalize() },
   uSunColor: { value: new THREE.Color(0xffe0b0) },
-  uCloud: { value: new THREE.Color(0xfad2b4) },
+  uCloud: { value: new THREE.Color(0xf6f3ec) },
   uTime: { value: 0 },
 };
 
@@ -345,7 +345,7 @@ void main() {
   float h = dir.y;
 
   vec3 sky = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.62));
-  sky = mix(sky, uGround, smoothstep(0.0, -0.22, h));
+  sky = mix(sky, uGround, smoothstep(0.0, 0.22, -h));
 
   float sd = max(dot(dir, normalize(uSunDir)), 0.0);
   sky += uSunColor * pow(sd, 1400.0) * 3.4;
