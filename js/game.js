@@ -655,88 +655,118 @@ function texFrom(canvas, repeat, srgb) {
   return t;
 }
 
-/* песок: высоты + альбедо + нормали */
-function makeSandTextures() {
-  const S = 1024;
-  const rand = mulberry32(777001);
+/* бесшовная текстура: решётчатый value-noise, заворачивающийся по краям */
+function tileLattice(period, rand) {
+  const g = new Float32Array(period * period);
+  for (let i = 0; i < g.length; i++) g[i] = rand();
+  return g;
+}
 
-  const hCanvas = makeCanvas(S);
-  const h = hCanvas.getContext('2d');
-  h.fillStyle = '#808080';
-  h.fillRect(0, 0, S, S);
+function sampleLattice(g, period, x, y) {
+  const fx = x * period;
+  const fy = y * period;
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  let tx = fx - ix;
+  let ty = fy - iy;
+  tx = tx * tx * (3 - 2 * tx);
+  ty = ty * ty * (3 - 2 * ty);
+  const x0 = ((ix % period) + period) % period;
+  const y0 = ((iy % period) + period) % period;
+  const x1 = (x0 + 1) % period;
+  const y1 = (y0 + 1) % period;
+  const a = g[y0 * period + x0];
+  const b = g[y0 * period + x1];
+  const c = g[y1 * period + x0];
+  const d = g[y1 * period + x1];
+  const ab = a + (b - a) * tx;
+  const cb = c + (d - c) * tx;
+  return ab + (cb - ab) * ty;
+}
 
-  for (let i = 0; i < 2600; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 10 + rand() * 88;
-    const v = rand() > 0.5 ? 235 : 24;
-    const g = h.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(${v},${v},${v},${0.05 + rand() * 0.16})`);
-    g.addColorStop(1, `rgba(${v},${v},${v},0)`);
-    h.fillStyle = g;
-    h.beginPath();
-    h.arc(x, y, r, 0, Math.PI * 2);
-    h.fill();
-  }
+/* альбедо + карта высот поверхности; обе тайлятся без швов */
+function makeGroundMaps(size, opts) {
+  const rand = mulberry32(opts.seed);
+  const lat = {};
+  for (const p of [4, 8, 16, 32, 64]) lat[p] = tileLattice(p, rand);
+  const S = (p, x, y) => sampleLattice(lat[p], p, x, y);
+  const big = (x, y) => S(4, x, y) * 0.55 + S(8, x, y) * 0.27 + S(16, x, y) * 0.18;
+  const fine = (x, y) => S(32, x, y) * 0.62 + S(64, x, y) * 0.38;
 
-  for (let i = 0; i < 6200; i++) {
-    const v = 100 + Math.floor(rand() * 120);
-    h.fillStyle = `rgba(${v},${v},${v},0.55)`;
-    h.beginPath();
-    h.arc(rand() * S, rand() * S, 0.9 + rand() * 3.0, 0, Math.PI * 2);
-    h.fill();
-  }
-
-  // ветровые ряби
-  h.globalAlpha = 0.14;
-  for (let i = 0; i < 54; i++) {
-    h.strokeStyle = i % 2 ? '#ffffff' : '#000000';
-    h.lineWidth = 1 + rand() * 2.5;
-    h.beginPath();
-    const y0 = rand() * S;
-    for (let x = 0; x <= S; x += 12) {
-      const y = y0 + Math.sin(x * 0.02 + i * 0.7) * 9;
-      if (x === 0) h.moveTo(x, y);
-      else h.lineTo(x, y);
-    }
-    h.stroke();
-  }
-  h.globalAlpha = 1;
-
-  // альбедо из высот
-  const aCanvas = makeCanvas(S);
-  const actx = aCanvas.getContext('2d');
-  const hData = h.getImageData(0, 0, S, S).data;
-  const aImg = actx.createImageData(S, S);
+  const albedo = makeCanvas(size);
+  const actx = albedo.getContext('2d');
+  const aImg = actx.createImageData(size, size);
   const ad = aImg.data;
-  const low = { r: 152, g: 124, b: 92 };
-  const high = { r: 224, g: 202, b: 166 };
 
-  for (let i = 0; i < S * S; i++) {
-    const L = hData[i * 4] / 255;
-    const k = Math.pow(L, 0.9);
-    ad[i * 4] = low.r + (high.r - low.r) * k;
-    ad[i * 4 + 1] = low.g + (high.g - low.g) * k;
-    ad[i * 4 + 2] = low.b + (high.b - low.b) * k;
-    ad[i * 4 + 3] = 255;
+  const hCan = makeCanvas(size);
+  const hctx = hCan.getContext('2d');
+  const hImg = hctx.createImageData(size, size);
+  const hd = hImg.data;
+
+  const dr = opts.dark[0], dg = opts.dark[1], db = opts.dark[2];
+  const mr = opts.mid[0], mg = opts.mid[1], mb = opts.mid[2];
+  const lr = opts.light[0], lg = opts.light[1], lb = opts.light[2];
+  const grain = opts.grain == null ? 0.18 : opts.grain;
+  const crackK = opts.cracks == null ? 1 : opts.cracks;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const n = big(u, v);
+      const f = fine(u, v);
+      const ridge = 1 - Math.abs(2 * S(16, u, v) - 1);
+      const crack = Math.pow(ridge, 9) * crackK;
+
+      let t =
+        clamp((n - 0.26) / 0.46, 0, 1) * 0.8 + clamp((f - 0.28) / 0.44, 0, 1) * grain;
+      t = clamp(t - crack * 0.6, 0, 1);
+
+      let r, g, b;
+      if (t < 0.5) {
+        const k = t * 2;
+        r = dr + (mr - dr) * k;
+        g = dg + (mg - dg) * k;
+        b = db + (mb - db) * k;
+      } else {
+        const k = (t - 0.5) * 2;
+        r = mr + (lr - mr) * k;
+        g = mg + (lg - mg) * k;
+        b = mb + (lb - mb) * k;
+      }
+      const o = (y * size + x) * 4;
+      ad[o] = r;
+      ad[o + 1] = g;
+      ad[o + 2] = b;
+      ad[o + 3] = 255;
+
+      const hv = clamp(0.5 + (n - 0.5) * 0.52 + (f - 0.5) * 0.44 - crack * 0.5, 0, 1);
+      const h8 = hv * 255;
+      hd[o] = h8;
+      hd[o + 1] = h8;
+      hd[o + 2] = h8;
+      hd[o + 3] = 255;
+    }
   }
   actx.putImageData(aImg, 0, 0);
+  hctx.putImageData(hImg, 0, 0);
+  return { map: albedo, height: hCan };
+}
 
-  // редкие камешки и обломки
-  for (let i = 0; i < 90; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 1.6 + rand() * 3.4;
-    actx.fillStyle = rand() > 0.5 ? 'rgba(96,84,68,0.75)' : 'rgba(140,124,100,0.7)';
-    actx.beginPath();
-    actx.ellipse(x, y, r, r * 0.72, rand() * 3, 0, Math.PI * 2);
-    actx.fill();
-  }
-
-  const normalCanvas = heightToNormalCanvas(hCanvas, 2.1);
+/* песок: альбедо + нормали, без видимых стыков плитки */
+function makeSandTextures() {
+  const m = makeGroundMaps(768, {
+    seed: 777001,
+    dark: [138, 114, 86],
+    mid: [188, 160, 124],
+    light: [233, 214, 183],
+    grain: 0.2,
+    cracks: 0.4,
+  });
+  const normalCanvas = heightToNormalCanvas(m.height, 2.0);
   return {
-    map: texFrom(aCanvas, 64, true),
-    normalMap: texFrom(normalCanvas, 64, false),
+    map: texFrom(m.map, 56, true),
+    normalMap: texFrom(normalCanvas, 56, false),
   };
 }
 
@@ -853,7 +883,10 @@ function heightAt(x, z) {
 
   const dDepot = Math.hypot(x - DEPOT_POS.x, z - DEPOT_POS.z);
   const flat = clamp((dDepot - 7) / 14, 0, 1);
-  return h * flat * 0.42;
+  // к границе участка рельеф сходит в ноль, чтобы не было обрыва в пустоту
+  const e = 1 - clamp((Math.max(Math.abs(x), Math.abs(z)) - 56) / 14, 0, 1);
+  const edge = e * e * (3 - 2 * e);
+  return h * flat * 0.42 * edge;
 }
 
 let terrainGeo = null;
@@ -930,173 +963,183 @@ function buildTerrain() {
   scene.add(rocks);
 }
 
-/* слоистая гора: ярусы, эрозионные промоины, осыпь у основания */
-function makeLayeredMesa(width, height, rand) {
-  const SEG = 14 + Math.floor(rand() * 6);
-  const LAYERS = 11;
+/* скала: угловатые грани, пласты, контрфорсы, пыль на полках */
+function makeRockSpire(width, height, rand, tintHex, dustHex) {
+  const SEG = 9 + Math.floor(rand() * 5);
+  const RINGS = 14;
   const seed = rand() * 100;
+  const R0 = width / 2;
+  const topR = 0.15 + rand() * 0.16;
+  const leanX = (rand() - 0.5) * R0 * 0.4;
+  const leanZ = (rand() - 0.5) * R0 * 0.4;
 
-  const tiers = [];
-  for (let i = 0; i <= LAYERS; i++) {
-    const t = i / LAYERS;
-    // общий наклон + ступени-ярусы
-    let r = 1 - Math.pow(t, 0.92) * 0.34;
-    r *= 1 + Math.sin(t * 8.6 + seed) * 0.05;
-    r *= i % 3 === 0 ? 1.035 : 1;
-    tiers.push({ t, r });
+  // контрфорсы: несколько азимутов выдвинуты наружу — силуэт перестаёт быть круглым
+  const spur = new Float32Array(SEG);
+  const ribs = 2 + Math.floor(rand() * 3);
+  for (let k = 0; k < ribs; k++) {
+    const j = Math.floor(rand() * SEG);
+    spur[j] = 0.09 + rand() * 0.15;
+    spur[(j + 1) % SEG] = spur[j] * 0.55;
+    spur[(j + SEG - 1) % SEG] = spur[j] * 0.4;
+  }
+
+  // профиль по высоте: крутая пятка, ступени-пласты, плоская вершина
+  const prof = [];
+  for (let i = 0; i <= RINGS; i++) {
+    const t = i / RINGS;
+    let r;
+    if (t < 0.16) r = lerp(0.7, 1.0, t / 0.16);
+    else if (t < 0.7) r = lerp(1.0, 0.54, (t - 0.16) / 0.54);
+    else r = lerp(0.54, topR, (t - 0.7) / 0.3);
+    r *= 1 + Math.sin(t * 21 + seed) * 0.055;
+    r *= i % 4 === 2 ? 1.075 : i % 4 === 0 ? 0.95 : 1;
+    prof.push(r);
   }
 
   const pos = [];
-  const col = [];
-  const idx = [];
-  const rings = [];
-  const cBase = new THREE.Color(0xffffff);
-  const c = new THREE.Color();
-
-  for (let i = 0; i <= LAYERS; i++) {
+  const rows = [];
+  for (let i = 0; i <= RINGS; i++) {
+    const t = i / RINGS;
+    const y = t * height;
+    const cx = leanX * t * t;
+    const cz = leanZ * t * t;
+    const rot = (rand() - 0.5) * 0.1;
     const row = [];
-    const tier = tiers[i];
     for (let j = 0; j < SEG; j++) {
-      const a = (j / SEG) * Math.PI * 2;
-      // промоины: вертикальные и диагональные борозды
-      const groove =
-        Math.sin(a * 3.0 + seed + i * 0.35) * 0.055 +
-        Math.sin(a * 7.5 - seed * 2.0 + i * 0.14) * 0.03 +
-        (rand() - 0.5) * 0.045;
-      const rad = (width / 2) * tier.r * (1 + groove);
-      const y = tier.t * height + (rand() - 0.5) * 0.45;
+      const a = (j / SEG) * Math.PI * 2 + rot;
+      const wob =
+        1 + spur[j] + Math.sin(a * 3.3 + seed + i * 0.7) * 0.05 + (rand() - 0.5) * 0.08;
+      const rad = R0 * prof[i] * wob;
       row.push(pos.length / 3);
-      pos.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
-
-      // слои: чередование светлых и тёмных пластов
-      const band = 0.5 + 0.5 * Math.sin(tier.t * 24 + seed);
-      const shade = 0.72 + band * 0.34;
-      c.copy(cBase).multiplyScalar(shade);
-      col.push(c.r, c.g, c.b);
+      pos.push(cx + Math.cos(a) * rad, y + (rand() - 0.5) * height * 0.022, cz + Math.sin(a) * rad);
     }
-    rings.push(row);
+    rows.push(row);
   }
 
-  for (let i = 0; i < LAYERS; i++) {
-    const a = rings[i];
-    const b = rings[i + 1];
+  const idx = [];
+  for (let i = 0; i < RINGS; i++) {
+    const a = rows[i];
+    const b = rows[i + 1];
     for (let j = 0; j < SEG; j++) {
       const j2 = (j + 1) % SEG;
       idx.push(a[j], a[j2], b[j2]);
       idx.push(a[j], b[j2], b[j]);
     }
   }
+  const capC = pos.length / 3;
+  pos.push(leanX, height, leanZ);
+  const topRow = rows[RINGS];
+  for (let j = 0; j < SEG; j++) idx.push(topRow[j], topRow[(j + 1) % SEG], capC);
 
-  // плоская вершина
-  const topCenter = pos.length / 3;
-  pos.push(0, height, 0);
-  col.push(1, 1, 1);
-  const top = rings[LAYERS];
-  for (let j = 0; j < SEG; j++) {
-    idx.push(top[j], top[(j + 1) % SEG], topCenter);
-  }
-
-  const geo = new THREE.BufferGeometry();
+  let geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
+  geo = geo.toNonIndexed();
   geo.computeVertexNormals();
 
-  // осыпь у подножия
-  const talus = new THREE.BufferGeometry();
-  const tPos = [];
-  const tCol = [];
-  const tIdx = [];
-  const TSEG = 18;
-  const rows = 4;
-  const tRows = [];
-  for (let i = 0; i <= rows; i++) {
-    const t = i / rows;
-    const r = (width / 2) * (1.55 - t * 0.62) * (1 + (rand() - 0.5) * 0.05);
-    const y = t * height * 0.16;
-    const row = [];
-    for (let j = 0; j < TSEG; j++) {
-      const a = (j / TSEG) * Math.PI * 2;
-      const rr = r * (1 + Math.sin(a * 5.0 + seed) * 0.05 + (rand() - 0.5) * 0.06);
-      row.push(tPos.length / 3);
-      tPos.push(Math.cos(a) * rr, y + (rand() - 0.5) * 0.3, Math.sin(a) * rr);
-      const sh = 0.86 + (rand() - 0.5) * 0.18;
-      tCol.push(sh, sh, sh);
-    }
-    tRows.push(row);
-  }
-  for (let i = 0; i < rows; i++) {
-    const a = tRows[i];
-    const b = tRows[i + 1];
-    for (let j = 0; j < TSEG; j++) {
-      const j2 = (j + 1) % TSEG;
-      tIdx.push(a[j], a[j2], b[j2]);
-      tIdx.push(a[j], b[j2], b[j]);
+  // цвет граней: порода по пластам + пыль на горизонтальных полках
+  const pArr = geo.attributes.position.array;
+  const nArr = geo.attributes.normal.array;
+  const col = new Float32Array(pArr.length);
+  const rock = new THREE.Color(tintHex);
+  const rockDark = new THREE.Color(tintHex).multiplyScalar(0.52);
+  const dust = new THREE.Color(dustHex);
+  const c = new THREE.Color();
+  for (let f = 0; f < pArr.length; f += 9) {
+    const ny = nArr[f + 1];
+    const cy = (pArr[f + 1] + pArr[f + 4] + pArr[f + 7]) / 3 / height;
+    const band = 0.5 + 0.5 * Math.sin(cy * 19 + seed * 2.3);
+    const sm = cy * cy * (3 - 2 * cy);
+    c.copy(rockDark).lerp(rock, clamp(band * 1.3, 0, 1));
+    c.multiplyScalar((0.82 + rand() * 0.3) * (0.88 + 0.18 * sm));
+    const dk = clamp((ny - 0.4) / 0.48, 0, 1) * (0.5 + 0.5 * band);
+    c.lerp(dust, dk * 0.82);
+    for (let k = 0; k < 3; k++) {
+      col[f + k * 3] = c.r;
+      col[f + k * 3 + 1] = c.g;
+      col[f + k * 3 + 2] = c.b;
     }
   }
-  talus.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
-  talus.setAttribute('color', new THREE.Float32BufferAttribute(tCol, 3));
-  talus.setIndex(tIdx);
-  talus.computeVertexNormals();
-
-  return { rock: geo, talus };
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 function buildMountains() {
   const rand = mulberry32(818);
+  const FAR_Y = -0.4;
 
   const farGround = new THREE.Mesh(
-    new THREE.CircleGeometry(520, 64),
-    new THREE.MeshStandardMaterial({ color: 0xb59a7c, roughness: 1, metalness: 0 })
+    new THREE.CircleGeometry(900, 72),
+    new THREE.MeshStandardMaterial({ color: 0xbda387, roughness: 1, metalness: 0 })
   );
   farGround.rotation.x = -Math.PI / 2;
-  farGround.position.y = -4;
+  farGround.position.y = FAR_Y;
   scene.add(farGround);
 
-  const nearMat = new THREE.MeshStandardMaterial({ color: 0xa8896b, roughness: 1, metalness: 0 });
-  const farMat = new THREE.MeshStandardMaterial({ color: 0xc0a486, roughness: 1, metalness: 0 });
+  const rockNear = 0xa8896b;
+  const rockFar = 0xc0a486;
+  const dustNear = 0xdcc4a2;
+  const dustFar = 0xe4d2b2;
 
-  // дальние месы — слоистые скалы в дымке
+  const spireMats = new Map();
+  const boulderGeo = deformedRockGeometry(1, 0.3);
+
   for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2 + rand() * 0.28;
-    const dist = 120 + rand() * 165;
-    const height = 20 + rand() * 42;
-    const width = 26 + rand() * 46;
-    const parts = makeLayeredMesa(width, height, rand);
-    const tint = dist > 150 ? 0xc0a486 : 0xa8896b;
-    const mat = new THREE.MeshStandardMaterial({
-      color: tint,
-      vertexColors: true,
-      roughness: 1,
-      metalness: 0,
-      flatShading: false,
-    });
+    const angle = (i / 16) * Math.PI * 2 + rand() * 0.3;
+    const dist = 118 + rand() * 162;
+    const height = 18 + rand() * 46;
+    const width = 24 + rand() * 46;
+    const far = dist > 165;
+    const geo = makeRockSpire(width, height, rand, far ? rockFar : rockNear, far ? dustFar : dustNear);
+    const key = far ? 'far' : 'near';
+    let mat = spireMats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        flatShading: true,
+        roughness: 1,
+        metalness: 0,
+      });
+      spireMats.set(key, mat);
+    }
+    const rock = new THREE.Mesh(geo, mat);
     const group = new THREE.Group();
-    const rock = new THREE.Mesh(parts.rock, mat);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
     group.add(rock);
-    const talusMesh = new THREE.Mesh(parts.talus, mat);
-    talusMesh.receiveShadow = true;
-    group.add(talusMesh);
-    group.position.set(Math.cos(angle) * dist, -4, Math.sin(angle) * dist);
+
+    // осыпь: угловатые глыбы у подножия
+    const lumps = 3 + Math.floor(rand() * 3);
+    for (let k = 0; k < lumps; k++) {
+      const a = rand() * Math.PI * 2;
+      const rr = (width / 2) * (0.55 + rand() * 0.55);
+      const s = 0.9 + rand() * (width * 0.05);
+      const lump = new THREE.Mesh(boulderGeo, mat);
+      lump.position.set(Math.cos(a) * rr, s * 0.3, Math.sin(a) * rr);
+      lump.scale.set(s * (0.8 + rand() * 0.6), s * (0.55 + rand() * 0.5), s * (0.8 + rand() * 0.6));
+      lump.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+      group.add(lump);
+    }
+
+    group.position.set(Math.cos(angle) * dist, FAR_Y, Math.sin(angle) * dist);
     group.rotation.y = rand() * Math.PI * 2;
     scene.add(group);
   }
 
-  // ближние обломки-скалы по краю участка
-  const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x9d8568, roughness: 1, metalness: 0 });
-  for (let i = 0; i < 22; i++) {
+  // обломки-скалы по краю участка
+  const rubbleMat = new THREE.MeshStandardMaterial({
+    color: 0x9d8568,
+    roughness: 1,
+    metalness: 0,
+    flatShading: true,
+  });
+  for (let i = 0; i < 26; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 72 + rand() * 26;
-    const size = 2 + rand() * 5;
-    const rock = new THREE.Mesh(
-      new THREE.CylinderGeometry(size * (0.5 + rand() * 0.3), size * (0.8 + rand() * 0.4), size * (0.7 + rand() * 0.8), 5 + Math.floor(rand() * 3), 1),
-      rubbleMat
-    );
-    rock.position.set(Math.cos(angle) * dist, size * 0.25 - 1, Math.sin(angle) * dist);
-    rock.rotation.set((rand() - 0.5) * 0.3, rand() * Math.PI * 2, (rand() - 0.5) * 0.3);
-    rock.castShadow = true;
+    const dist = 71 + rand() * 22;
+    const s = 1.6 + rand() * 4.2;
+    const rock = new THREE.Mesh(boulderGeo, rubbleMat);
+    rock.position.set(Math.cos(angle) * dist, FAR_Y + s * 0.25, Math.sin(angle) * dist);
+    rock.scale.set(s * (0.9 + rand() * 0.7), s * (0.5 + rand() * 0.5), s * (0.9 + rand() * 0.7));
+    rock.rotation.set((rand() - 0.5) * 0.4, rand() * Math.PI * 2, (rand() - 0.5) * 0.4);
     scene.add(rock);
   }
 }
@@ -1170,7 +1213,7 @@ function pushRibbon(arr, x1, z1, x2, z2, w) {
 
 function ribbonMesh(segments, color, opacity) {
   const arr = [];
-  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.14);
+  for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.1);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
   const mat = new THREE.MeshBasicMaterial({
@@ -1214,7 +1257,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.3);
+  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.17);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -1270,8 +1313,21 @@ function buildScrapHeaps() {
   const rand = mulberry32(8123);
   const nMap = TEX.metal ? TEX.metal.normalMap : null;
   const rMap = TEX.metal ? TEX.metal.roughnessMap : null;
-  const heapMat = new THREE.MeshStandardMaterial({ color: 0x7a6f60, roughness: 0.88, metalness: 0.35, normalMap: nMap, roughnessMap: rMap });
-  const pieceMat = new THREE.MeshStandardMaterial({ color: 0x8a4a28, roughness: 0.82, metalness: 0.3, normalMap: nMap });
+  const heapMat = new THREE.MeshStandardMaterial({
+    color: 0x6f6558,
+    roughness: 0.9,
+    metalness: 0.3,
+    normalMap: nMap,
+    roughnessMap: rMap,
+    flatShading: true,
+  });
+  const pieceMat = new THREE.MeshStandardMaterial({
+    color: 0x8a4a28,
+    roughness: 0.84,
+    metalness: 0.3,
+    normalMap: nMap,
+    flatShading: true,
+  });
 
   for (let i = 0; i < 10; i++) {
     const angle = rand() * Math.PI * 2;
@@ -1283,9 +1339,11 @@ function buildScrapHeaps() {
     const group = new THREE.Group();
     const r = 1.5 + rand() * 2.4;
 
-    const mound = new THREE.Mesh(new THREE.ConeGeometry(r, r * (0.85 + rand() * 0.5), 7 + Math.floor(rand() * 3), 2), heapMat);
+    const moundH = r * (0.85 + rand() * 0.5);
+    const mound = new THREE.Mesh(deformedRockGeometry(r * 1.25, 0.34), heapMat);
     mound.rotation.y = rand() * 6;
-    mound.position.y = r * 0.42;
+    mound.scale.set(1, moundH / (r * 2.1), 1);
+    mound.position.y = moundH * 0.34;
     mound.castShadow = true;
     mound.receiveShadow = true;
     group.add(mound);
@@ -1307,6 +1365,7 @@ function buildScrapHeaps() {
 
     group.position.set(x, heightAt(x, z) - 0.15, z);
     scene.add(group);
+    addCollider(x, z, r * 0.95, group.position.y + r * 0.42 + moundH * 0.5, null);
   }
 }
 
@@ -1336,9 +1395,6 @@ function clearDepotArea() {
     }
   }
 }
-let dirtBaseCanvas = null;
-let dirtCanvas = null;
-let dirtCtx = null;
 let dirtTexture = null;
 let dirtMesh = null;
 let dirtGeo = null;
@@ -1349,92 +1405,25 @@ let dirtDirty = true;
 let dirtUploadTimer = 0;
 
 function buildDirt() {
-  dirtBaseCanvas = document.createElement('canvas');
-  dirtBaseCanvas.width = dirtBaseCanvas.height = DIRT_TEX;
-  const bctx = dirtBaseCanvas.getContext('2d');
-
-  bctx.fillStyle = '#4b3d2c';
-  bctx.fillRect(0, 0, DIRT_TEX, DIRT_TEX);
-
-  const rand = mulberry32(2024);
-  for (let i = 0; i < 3200; i++) {
-    const x = rand() * DIRT_TEX;
-    const y = rand() * DIRT_TEX;
-    const r = 10 + rand() * 82;
-    const g = bctx.createRadialGradient(x, y, 0, x, y, r);
-    if (rand() > 0.5) {
-      g.addColorStop(0, 'rgba(48,38,26,0.5)');
-      g.addColorStop(1, 'rgba(48,38,26,0)');
-    } else {
-      g.addColorStop(0, 'rgba(126,72,40,0.42)');
-      g.addColorStop(1, 'rgba(126,72,40,0)');
-    }
-    bctx.fillStyle = g;
-    bctx.beginPath();
-    bctx.arc(x, y, r, 0, Math.PI * 2);
-    bctx.fill();
-  }
-
-  // маслянистые пятна
-  for (let i = 0; i < 96; i++) {
-    const x = rand() * DIRT_TEX;
-    const y = rand() * DIRT_TEX;
-    const r = 70 + rand() * 230;
-    const g = bctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, 'rgba(24,19,14,0.32)');
-    g.addColorStop(1, 'rgba(24,19,14,0)');
-    bctx.fillStyle = g;
-    bctx.beginPath();
-    bctx.arc(x, y, r, 0, Math.PI * 2);
-    bctx.fill();
-  }
-
-  // трещины
-  bctx.lineCap = 'round';
-  for (let i = 0; i < 200; i++) {
-    bctx.strokeStyle = rand() > 0.5 ? 'rgba(26,20,14,0.45)' : 'rgba(120,86,52,0.35)';
-    bctx.lineWidth = 1.2 + rand() * 3.4;
-    let x = rand() * DIRT_TEX;
-    let y = rand() * DIRT_TEX;
-    bctx.beginPath();
-    bctx.moveTo(x, y);
-    for (let k = 0; k < 6; k++) {
-      x += (rand() - 0.5) * 90;
-      y += (rand() - 0.5) * 90;
-      bctx.lineTo(x, y);
-    }
-    bctx.stroke();
-  }
-
-  // крошка и мелкий мусор
-  for (let i = 0; i < 16000; i++) {
-    const x = rand() * DIRT_TEX;
-    const y = rand() * DIRT_TEX;
-    const s = 0.9 + rand() * 3.4;
-    const r = rand();
-    bctx.fillStyle = r > 0.7 ? 'rgba(38,30,22,0.7)' : r > 0.35 ? 'rgba(120,74,42,0.55)' : 'rgba(160,138,104,0.4)';
-    bctx.fillRect(x, y, s, s);
-  }
-
-  dirtCanvas = document.createElement('canvas');
-  dirtCanvas.width = dirtCanvas.height = DIRT_TEX;
-  dirtCtx = dirtCanvas.getContext('2d');
-
-  dirtCtx.drawImage(dirtBaseCanvas, 0, 0);
-
-  dirtTexture = new THREE.CanvasTexture(dirtCanvas);
-  dirtTexture.colorSpace = THREE.SRGBColorSpace;
-  dirtTexture.anisotropy = maxAniso;
-  dirtTexture.wrapS = THREE.RepeatWrapping;
-  dirtTexture.wrapT = THREE.RepeatWrapping;
-  dirtTexture.repeat.set(20, 20);
+  // грязь: корка спёкшегося грунта. Рисуем процедурно и бесшовно,
+  // иначе на стыках плитки читаются швы-квадраты
+  const dm = makeGroundMaps(768, {
+    seed: 20241207,
+    dark: [24, 20, 15],
+    mid: [58, 45, 32],
+    light: [104, 83, 60],
+    grain: 0.24,
+    cracks: 1.25,
+  });
+  dirtTexture = texFrom(dm.map, 12, true);
+  const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 2.6), 12, false);
 
   const mat = new THREE.MeshStandardMaterial({
     map: dirtTexture,
-    normalMap: TEX.sand ? TEX.sand.normalMap : null,
-    normalScale: new THREE.Vector2(0.7, 0.7),
+    normalMap: dirtNormalTex,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     vertexColors: true,
-    roughness: 0.98,
+    roughness: 0.99,
     metalness: 0,
     side: THREE.DoubleSide,
     polygonOffset: true,
@@ -1518,7 +1507,7 @@ function updateCrust(recomputeNormals) {
     const rim = s * (1 - s) * 4;            // максимум на кромке слоя
     // рваный обрыв по краю слоя
     // чистая часть опускается под песок и не видна вовсе
-    arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.14 + rim * crustNoise[i];
+    arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.34 + rim * crustNoise[i];
     const shade = 1 - rim * 0.18 - s * 0.03;
     col[o] = shade;
     col[o + 1] = shade;
@@ -1648,6 +1637,12 @@ const GARBAGE_TYPES = [
   { type: 'crate', value: 10 },
   { type: 'pipe', value: 7 },
 ];
+
+/* физические объекты на земле: игрок не проходит сквозь них */
+const colliders = [];
+function addCollider(x, z, r, top, item) {
+  colliders.push({ x, z, r, top, item: item || null });
+}
 
 function deformedRockGeometry(radius, jitter = 0.24) {
   const geo = new THREE.IcosahedronGeometry(radius, 2);
@@ -1840,12 +1835,12 @@ function buildGarbage() {
       group.add(bit);
     }
 
-    const y = heightAt(x, z) + CRUST + 0.45;
+    const y = heightAt(x, z) + CRUST + 0.28;
     group.position.set(x, y, z);
     group.rotation.y = rand() * Math.PI * 2;
     scene.add(group);
 
-    garbageItems.push({
+    const item = {
       id: i,
       mesh: group,
       value: spec.value,
@@ -1855,7 +1850,9 @@ function buildGarbage() {
       baseY: y,
       x,
       z,
-    });
+    };
+    garbageItems.push(item);
+    addCollider(x, z, 0.92, y + 0.62, item);
   }
 }
 
@@ -2615,6 +2612,9 @@ let vacCone = null;
 let heatSpot = null;
 let scrubPhase = 0;
 let scrubAmount = 0;
+let dustAcc = 0;
+let sparkAcc = 0;
+const _dustP = new THREE.Vector3();
 let lastScrubSound = 0;
 
 function buildToolFx() {
@@ -2677,19 +2677,27 @@ function updateToolFx(dt, hit, cleaning) {
 
   if (cleaning && hit) {
     const r = toolRadius();
+    // пыль поднимается только там, где реально есть грязь
+    const dirtHere = clamp(dirtAt(hit.x, hit.z), 0, 1);
+    const hasDirt = dirtHere > 0.04;
 
     scrubPhase += dt * (tier === 0 ? 27 : 38);
 
     if (tier === 0) {
       // щётка: трёт — пыль летит в стороны, инструмент ходит туда-сюда
       scrubAmount = Math.min(1, scrubAmount + dt * 9);
-      const p = new THREE.Vector3();
-      for (let i = 0; i < 2; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const rr = Math.sqrt(Math.random()) * r;
-        p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
-        p.y = heightAt(p.x, p.z) + crustY(p.x, p.z);
-        emitDust(p, 0, 0.22, 1.7, 1.1, 0xd6bd97);
+      if (hasDirt) {
+        dustAcc += dt * (7 + 16 * dirtHere);
+        while (dustAcc >= 1) {
+          dustAcc -= 1;
+          const a = Math.random() * Math.PI * 2;
+          const rr = Math.sqrt(Math.random()) * r * 0.8;
+          _dustP.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
+          _dustP.y = heightAt(_dustP.x, _dustP.z) + crustY(_dustP.x, _dustP.z);
+          emitDust(_dustP, 0, 0.16, 1.0, 0.75, 0xd6bd97);
+        }
+      } else {
+        dustAcc = 0;
       }
       if (actx && actx.currentTime - lastScrubSound > 0.055) {
         lastScrubSound = actx.currentTime;
@@ -2699,13 +2707,18 @@ function updateToolFx(dt, hit, cleaning) {
     } else if (tier === 1) {
       // пылесос: пыль стягивается в раструб
       scrubAmount = Math.max(0, scrubAmount - dt * 6);
-      const p = new THREE.Vector3();
-      for (let i = 0; i < 3; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const rr = Math.sqrt(Math.random()) * r;
-        p.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
-        p.y = heightAt(p.x, p.z) + crustY(p.x, p.z) + 0.04;
-        emitDust(p, 1, 0.04, 0, 0, 0xd3bd97);
+      if (hasDirt) {
+        dustAcc += dt * (9 + 20 * dirtHere);
+        while (dustAcc >= 1) {
+          dustAcc -= 1;
+          const a = Math.random() * Math.PI * 2;
+          const rr = Math.sqrt(Math.random()) * r;
+          _dustP.set(hit.x + Math.cos(a) * rr, 0, hit.z + Math.sin(a) * rr);
+          _dustP.y = heightAt(_dustP.x, _dustP.z) + crustY(_dustP.x, _dustP.z) + 0.04;
+          emitDust(_dustP, 1, 0.04, 0, 0, 0xd3bd97);
+        }
+      } else {
+        dustAcc = 0;
       }
       const dist = nozzleWorld.distanceTo(hit);
       coneOn = true;
@@ -2730,8 +2743,21 @@ function updateToolFx(dt, hit, cleaning) {
       const sc = 1.0 + Math.random() * 0.55;
       heatSpot.scale.set(sc, sc, 1);
 
-      for (let i = 0; i < 3; i++) emitSpark(hit, i % 2 ? 0xffd27a : 0xff8a3c, 2.6);
-      if (Math.random() < 0.25) emitDust(hit, 0, 0.4, 0.7, 1.6, 0xb3a08c);
+      if (hasDirt) {
+        sparkAcc += dt * (14 + 30 * dirtHere);
+        while (sparkAcc >= 1) {
+          sparkAcc -= 1;
+          emitSpark(hit, Math.random() < 0.5 ? 0xffd27a : 0xff8a3c, 2.6);
+        }
+        dustAcc += dt * (2 + 6 * dirtHere);
+        while (dustAcc >= 1) {
+          dustAcc -= 1;
+          emitDust(hit, 0, 0.4, 0.7, 1.6, 0xb3a08c);
+        }
+      } else {
+        sparkAcc = 0;
+        dustAcc = 0;
+      }
       startSustain(2);
     }
   } else {
@@ -3701,6 +3727,28 @@ function updatePlayer(dt) {
   let ground = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
   // площадка приёмки — твёрдая: на неё можно зайти, но не провалиться внутрь
   if (dCenter < 3.42) ground = Math.max(ground, depotBaseY + 0.36);
+
+  // физические объекты: лом и кучи — сквозь них не пройти, на низкие можно запрыгнуть
+  const PLAYER_R = 0.36;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.item && !c.item.alive) continue;
+    const dx = player.pos.x - c.x;
+    const dz = player.pos.z - c.z;
+    const rr = c.r + PLAYER_R;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > rr * rr) continue;
+    if (player.pos.y > c.top - 0.16) {
+      ground = Math.max(ground, c.top);
+      continue;
+    }
+    const d = Math.sqrt(d2) || 0.001;
+    player.pos.x = clamp(c.x + (dx / d) * rr, -limit, limit);
+    player.pos.z = clamp(c.z + (dz / d) * rr, -limit, limit);
+    const g2 = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
+    ground = Math.max(ground, g2);
+  }
+
   if (player.pos.y <= ground) {
     player.pos.y = ground;
     player.vel.y = 0;
@@ -3713,7 +3761,9 @@ function updatePlayer(dt) {
     stepTimer += dt;
     if (stepTimer > 0.36) {
       stepTimer = 0;
-      emitDust(new THREE.Vector3(player.pos.x, ground + 0.05, player.pos.z), 0, 0.32, 0.4, 0.45, 0xc0ac8f);
+      if (dirtAt(player.pos.x, player.pos.z) > 0.05) {
+        emitDust(new THREE.Vector3(player.pos.x, ground + 0.05, player.pos.z), 0, 0.32, 0.4, 0.45, 0xc0ac8f);
+      }
     }
   }
   const bob = Math.sin(bobTime) * 0.05 * clamp(planarSpeed / speed, 0, 1);
