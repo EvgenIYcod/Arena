@@ -241,8 +241,8 @@ sun.shadow.camera.left = -26;
 sun.shadow.camera.right = 26;
 sun.shadow.camera.top = 26;
 sun.shadow.camera.bottom = -26;
-sun.shadow.bias = -0.00022;
-sun.shadow.normalBias = 0.028;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.05;
 scene.add(sun);
 scene.add(sun.target);
 
@@ -524,7 +524,7 @@ async function loadExternalAssets() {
       Math.sin(phi) * Math.cos(el) * D
     );
     sun.intensity = 3.1;
-    sun.shadow.normalBias = 0.05;
+    sun.shadow.normalBias = 0.06;
   } catch (_) {}
 
 
@@ -710,6 +710,14 @@ function makeGroundMaps(size, opts) {
   const micro = opts.micro == null ? 0.45 : opts.micro;
   const relief = opts.relief == null ? 0.5 : opts.relief;
   const crackK = opts.cracks == null ? 1 : opts.cracks;
+  const sharp = opts.sharp == null ? 0.12 : opts.sharp;
+  const pebbles = opts.pebbles == null ? 0.04 : opts.pebbles;
+  // пиксельная крупа: даёт резкость, которой не даёт решётчатый шум
+  const hsh = (ix, iy) => {
+    let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -720,8 +728,10 @@ function makeGroundMaps(size, opts) {
       const ridge = 1 - Math.abs(2 * S(16, u, v) - 1);
       const crack = Math.pow(ridge, 9) * crackK;
 
+      const g0 = hsh(x, y);
+      const pb = hsh(x >> 2, y >> 2);
       let t = clamp((n - 0.3) / 0.42, 0, 1) * macro + clamp((f - 0.3) / 0.42, 0, 1) * micro;
-      t = clamp(t - crack * 0.35, 0, 1);
+      t = clamp(t + (g0 - 0.5) * sharp - crack * 0.35, 0, 1);
 
       let r, g, b;
       if (t < 0.5) {
@@ -741,7 +751,10 @@ function makeGroundMaps(size, opts) {
       ad[o + 2] = b;
       ad[o + 3] = 255;
 
-      const hv = clamp(0.5 + (n - 0.5) * relief * 0.7 + (f - 0.5) * relief - crack * relief * 0.8, 0, 1);
+      let hv = 0.5 + (n - 0.5) * relief * 0.7 + (f - 0.5) * relief - crack * relief * 0.8;
+      hv += (g0 - 0.5) * sharp * 1.3;
+      if (pb > 1 - pebbles) hv += 0.18;   // галька
+      hv = clamp(hv, 0, 1);
       const h8 = hv * 255;
       hd[o] = h8;
       hd[o + 1] = h8;
@@ -765,8 +778,10 @@ function makeSandTextures() {
     micro: 0.52,
     relief: 0.42,
     cracks: 0.35,
+    sharp: 0.14,
+    pebbles: 0.035,
   });
-  const normalCanvas = heightToNormalCanvas(m.height, 1.9);
+  const normalCanvas = heightToNormalCanvas(m.height, 2.1);
   return {
     map: texFrom(m.map, 56, true),
     normalMap: texFrom(normalCanvas, 56, false),
@@ -1265,7 +1280,7 @@ function pushRibbon(arr, x1, z1, x2, z2, w) {
   }
 }
 
-function ribbonMesh(segments, color, opacity) {
+function ribbonMesh(segments, color, opacity, blending) {
   const arr = [];
   for (const seg of segments) pushRibbon(arr, seg[0], seg[1], seg[2], seg[3], seg[4] || 0.08);
   const geo = new THREE.BufferGeometry();
@@ -1276,7 +1291,7 @@ function ribbonMesh(segments, color, opacity) {
     opacity,
     side: THREE.DoubleSide,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: blending == null ? THREE.AdditiveBlending : blending,
     fog: false,
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -1311,7 +1326,7 @@ function buildSectorLines() {
     inner.push([p, -HALF, p, HALF]);
     inner.push([-HALF, p, HALF, p]);
   }
-  sectorLinesMesh = ribbonMesh(inner, 0xffb154, 0.09);
+  sectorLinesMesh = ribbonMesh(inner, 0x1a1209, 0.3, THREE.NormalBlending);
   scene.add(sectorLinesMesh);
 
   const border = [
@@ -1320,7 +1335,7 @@ function buildSectorLines() {
     [HALF, HALF, -HALF, HALF],
     [-HALF, HALF, -HALF, -HALF],
   ];
-  sectorBorderMesh = ribbonMesh(border, 0xffb154, 0.16);
+  sectorBorderMesh = ribbonMesh(border, 0x1a1209, 0.4, THREE.NormalBlending);
   scene.add(sectorBorderMesh);
 }
 
@@ -1346,7 +1361,7 @@ function rebuildSectorHighlight(sx, sz) {
     [x1, z1, x0, z1, 0.09],
     [x0, z1, x0, z0, 0.09],
   ];
-  sectorHighlight = ribbonMesh(segs, 0xffd08a, 0.34);
+  sectorHighlight = ribbonMesh(segs, 0xffc879, 0.26);
   scene.add(sectorHighlight);
 }
 
@@ -1461,23 +1476,25 @@ let dirtUploadTimer = 0;
 function buildDirt() {
   // грязь: корка спёкшегося грунта. Рисуем процедурно и бесшовно,
   // иначе на стыках плитки читаются швы-квадраты
-  const dm = makeGroundMaps(768, {
+  const dm = makeGroundMaps(1024, {
     seed: 20241207,
-    dark: [33, 27, 21],
-    mid: [52, 43, 33],
-    light: [74, 61, 47],
+    dark: [30, 25, 19],
+    mid: [56, 45, 34],
+    light: [94, 76, 57],
     macro: 0.3,
-    micro: 0.5,
-    relief: 0.34,
-    cracks: 0.85,
+    micro: 0.46,
+    relief: 0.42,
+    cracks: 0.9,
+    sharp: 0.3,
+    pebbles: 0.05,
   });
-  dirtTexture = texFrom(dm.map, 12, true);
-  const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 1.5), 12, false);
+  dirtTexture = texFrom(dm.map, 26, true);
+  const dirtNormalTex = texFrom(heightToNormalCanvas(dm.height, 2.4), 26, false);
 
   const mat = new THREE.MeshStandardMaterial({
     map: dirtTexture,
     normalMap: dirtNormalTex,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.95, 0.95),
     vertexColors: true,
     roughness: 0.99,
     metalness: 0,
@@ -1504,7 +1521,7 @@ function buildDirt() {
     const bx = dp.getX(i);
     const bz = dp.getZ(i);
     crustNoise[i] =
-      (Math.sin(bx * 2.7 + bz * 1.9) * 0.62 + Math.sin(bx * 6.1 - bz * 5.3) * 0.38) * CRUST * 0.6;
+      (Math.sin(bx * 0.83 + bz * 0.61) * 0.66 + Math.sin(bx * 1.7 - bz * 1.43) * 0.34) * CRUST * 0.3;
   }
   const crustColors = new Float32Array(dp.count * 3).fill(1);
   dirtGeo.setAttribute('color', new THREE.BufferAttribute(crustColors, 3));
@@ -1564,7 +1581,9 @@ function updateCrust(recomputeNormals) {
     // рваный обрыв по краю слоя
     // чистая часть опускается под песок и не видна вовсе
     arr[o + 1] = crustBaseY[i] + s * CRUST - (1 - s) * 0.34 + rim * crustNoise[i];
-    const shade = 1 - rim * 0.06 - s * 0.02;
+    // медленная неравномерность, чтобы плитка текстуры не читалась повтором
+    const macroK = 0.93 + 0.07 * Math.sin(x * 0.19 + z * 0.13) * Math.cos(z * 0.11 - x * 0.23);
+    const shade = (1 - rim * 0.06 - s * 0.02) * macroK;
     col[o] = shade;
     col[o + 1] = shade;
     col[o + 2] = shade;
@@ -2743,7 +2762,7 @@ function updateToolFx(dt, hit, cleaning) {
       // щётка: трёт — пыль летит в стороны, инструмент ходит туда-сюда
       scrubAmount = Math.min(1, scrubAmount + dt * 9);
       if (hasDirt) {
-        dustAcc += dt * (26 + 30 * dirtHere);
+        dustAcc += dt * (80 + 70 * dirtHere);
         while (dustAcc >= 1) {
           dustAcc -= 1;
           const a = Math.random() * Math.PI * 2;
