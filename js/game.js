@@ -321,6 +321,185 @@ function buildSky() {
 }
 
 
+/* ---------------- сгенерированные ассеты из папки tex/ ---------------- */
+const EXT = { metal: null, metalNormal: null, earth: null, stencil: null, sign: null };
+
+function solidTexture(r, g, b, a, srgb) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+  ctx.fillRect(0, 0, 1, 1);
+  const t = new THREE.Texture(c);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+{
+  // заглушки: материалы можно создавать сразу, картинки подставятся позже
+  EXT.metal = solidTexture(255, 255, 255, 255, true);
+  EXT.metal.wrapS = EXT.metal.wrapT = THREE.RepeatWrapping;
+  EXT.metal.repeat.set(2, 2);
+  EXT.metalNormal = solidTexture(128, 128, 255, 255, false);
+  EXT.metalNormal.wrapS = EXT.metalNormal.wrapT = THREE.RepeatWrapping;
+  EXT.metalNormal.repeat.set(2, 2);
+  EXT.stencil = solidTexture(255, 255, 255, 0, true); // прозрачная, пока не загрузится
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('нет файла ' + url));
+    img.src = url;
+  });
+}
+
+let earthMesh = null;
+let earthGlow = null;
+
+/* Земля в небе: настоящая карта, а не градиент */
+function buildEarth(img) {
+  if (earthMesh) return;
+  const R = 168;
+  const tex = new THREE.Texture(img);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  EXT.earth = tex;
+
+  const dir = new THREE.Vector3(-0.45, 0.42, -0.66).normalize();
+  const pos = dir.multiplyScalar(620);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.6,
+    roughness: 0.95,
+    metalness: 0,
+    fog: false,
+  });
+  earthMesh = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 64), mat);
+  earthMesh.position.copy(pos);
+  earthMesh.rotation.set(0.22, 1.9, 0.41);
+  scene.add(earthMesh);
+
+  const atm = new THREE.Mesh(
+    new THREE.SphereGeometry(R * 1.045, 64, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x6ea8e0,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  atm.position.copy(pos);
+  scene.add(atm);
+
+  earthGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: makeGlowTexture('rgba(150,200,255,0.5)', 'rgba(80,130,210,0.12)'),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.55,
+      fog: false,
+    })
+  );
+  earthGlow.position.copy(pos);
+  earthGlow.scale.set(R * 3.6, R * 3.6, 1);
+  scene.add(earthGlow);
+}
+
+async function loadExternalAssets() {
+  // 1. потёртый металл: альбедо + нормали из яркости
+  try {
+    const img = await loadImage('tex/metal-worn.jpg');
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1024;
+    cv.getContext('2d').drawImage(img, 0, 0, 1024, 1024);
+    EXT.metal.image = cv;
+    EXT.metal.anisotropy = maxAniso;
+    EXT.metal.needsUpdate = true;
+    const nrm = heightToNormalCanvas(cv, 1.7);
+    EXT.metalNormal.image = nrm;
+    EXT.metalNormal.anisotropy = maxAniso;
+    EXT.metalNormal.needsUpdate = true;
+  } catch (_) {}
+
+  // 2. панорама закатной свалки -> отражения на металле
+  try {
+    const img = await loadImage('tex/sky-pano.jpg');
+    const t = new THREE.Texture(img);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.mapping = THREE.EquirectangularReflectionMapping;
+    t.needsUpdate = true;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const rt = pmrem.fromEquirectangular(t);
+    scene.environment = rt.texture;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 1.15;
+    pmrem.dispose();
+    t.dispose();
+  } catch (_) {}
+
+  // 3. Земля
+  try {
+    const img = await loadImage('tex/earth-map.jpg');
+    buildEarth(img);
+  } catch (_) {}
+
+  // 4. трафарет на бочки (чёрный фон -> прозрачность)
+  try {
+    const img = await loadImage('tex/stencil-barrel.jpg');
+    const cv = document.createElement('canvas');
+    cv.width = img.width;
+    cv.height = img.height;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, cv.width, cv.height);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const lum = Math.max(px[i], px[i + 1], px[i + 2]);
+      px[i + 3] = lum;
+    }
+    ctx.putImageData(data, 0, 0);
+    EXT.stencil.image = cv;
+    EXT.stencil.anisotropy = maxAniso;
+    EXT.stencil.needsUpdate = true;
+  } catch (_) {}
+
+  // 5. табличка на приёмку
+  try {
+    const img = await loadImage('tex/sign-hazard.jpg');
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.needsUpdate = true;
+    EXT.sign = tex;
+    if (depotGroup) {
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.72, metalness: 0.35 });
+      const geo = new THREE.PlaneGeometry(1.45, 0.96);
+      for (const cfg of [
+        [0.99, 0, 0, 0],
+        [-0.99, 0, Math.PI, 0],
+        [0, 0.99, Math.PI / 2, 0],
+        [0, -0.99, -Math.PI / 2, 0],
+      ]) {
+        const plate = new THREE.Mesh(geo, mat);
+        plate.position.set(cfg[0], 1.2, cfg[1]);
+        plate.rotation.y = cfg[2];
+        depotGroup.add(plate);
+      }
+    }
+  } catch (_) {}
+}
+
 /* ---------------- процедурные текстуры ---------------- */
 let maxAniso = 4;
 
@@ -1264,6 +1443,20 @@ function makeGarbageMesh(type) {
     );
     stripe.position.y = 0.14;
     group.add(stripe);
+
+    const decal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.326, 0.326, 0.42, 22, 1, true, -0.85, 1.7),
+      new THREE.MeshStandardMaterial({
+        map: EXT.stencil,
+        transparent: true,
+        alphaTest: 0.4,
+        roughness: 0.9,
+        metalness: 0.12,
+        side: THREE.DoubleSide,
+      })
+    );
+    decal.position.y = -0.07;
+    group.add(decal);
   } else if (type === 'panel') {
     const frame = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.08, 0.72, 3, 0.035), metalMat(0x8f8a7e, 0.5, 0.8));
     frame.castShadow = true;
@@ -1544,45 +1737,49 @@ let brushDisc = null;
 
 const PT = {
   metal: () => new THREE.MeshStandardMaterial({
-    color: 0xbfb8aa,
-    roughness: 0.4,
-    metalness: 0.88,
+    color: 0xe9e5db,
+    map: EXT.metal,
+    roughness: 0.42,
+    metalness: 0.85,
     envMapIntensity: 1.35,
-    normalMap: TEX.metal ? TEX.metal.normalMap : null,
-    roughnessMap: TEX.metal ? TEX.metal.roughnessMap : null,
-    normalScale: new THREE.Vector2(0.6, 0.6),
+    normalMap: EXT.metalNormal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
   }),
   brass: () => new THREE.MeshStandardMaterial({
-    color: 0xc99a55,
-    roughness: 0.34,
-    metalness: 0.95,
+    color: 0xd8a866,
+    map: EXT.metal,
+    roughness: 0.36,
+    metalness: 0.92,
     envMapIntensity: 1.5,
-    normalMap: TEX.metal ? TEX.metal.normalMap : null,
-    roughnessMap: TEX.metal ? TEX.metal.roughnessMap : null,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalMap: EXT.metalNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
   }),
   dark: () => new THREE.MeshStandardMaterial({
-    color: 0x3a352d,
+    color: 0x7d786d,
+    map: EXT.metal,
     roughness: 0.62,
     metalness: 0.5,
-    envMapIntensity: 0.9,
-    normalMap: TEX.metal ? TEX.metal.normalMap : null,
+    envMapIntensity: 1.0,
+    normalMap: EXT.metalNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
   }),
   rubber: () => new THREE.MeshStandardMaterial({
-    color: 0x1c1a17,
-    roughness: 0.96,
-    metalness: 0.04,
-    envMapIntensity: 0.45,
-    normalMap: TEX.metal ? TEX.metal.normalMap : null,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: 0x4a463f,
+    map: EXT.metal,
+    roughness: 0.94,
+    metalness: 0.06,
+    envMapIntensity: 0.5,
+    normalMap: EXT.metalNormal,
+    normalScale: new THREE.Vector2(0.9, 0.9),
   }),
   plastic: (color) => new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.44,
-    metalness: 0.15,
-    envMapIntensity: 1.1,
-    normalMap: TEX.metal ? TEX.metal.normalMap : null,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    map: EXT.metal,
+    roughness: 0.46,
+    metalness: 0.18,
+    envMapIntensity: 1.15,
+    normalMap: EXT.metalNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
   }),
   accent: () =>
     new THREE.MeshStandardMaterial({
@@ -3645,4 +3842,5 @@ window.addEventListener('unhandledrejection', (ev) => {
   } catch (_) {}
 });
 
+loadExternalAssets();
 animate();
