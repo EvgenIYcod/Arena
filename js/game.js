@@ -1933,6 +1933,59 @@ function buildGarbage() {
   }
 }
 
+/* ---------------- ассеты polyfork.dev (hotlink, ES-модуль на three) ----------------
+   Модуль тянется из их CDN прямо в браузере игрока и берёт 'three' из нашего
+   importmap, то есть локальную сборку. Любая ошибка сети не должна ломать игру,
+   поэтому импорт динамический и в try/catch. */
+const PF_CDN = 'https://polyfork.dev/cdn/';
+
+const PF_PROPS = [
+  {
+    id: 'steel-wreck-hull-section-b3132a',
+    opts: { colorway: 'grey-steel', damage: 0.8, health: 0, plate: '#8d7660', rust: '#a85a2c' },
+    x: 34,
+    z: -28,
+    rot: 0.6,
+    hit: [3.4, 3.6],
+  },
+  {
+    id: 'steel-wreck-hull-section-b3132a',
+    opts: { colorway: 'grey-steel', damage: 1, health: 0, plate: '#857055', rust: '#9c5228' },
+    x: -44,
+    z: 31,
+    rot: 2.4,
+    hit: [3.4, 3.6],
+  },
+  { id: 'iron-standing-brazier-89d117', opts: { color: '#6d5b46' }, x: 6.4, z: 4.2, rot: 0.4, hit: [0.75, 2.2] },
+  { id: 'iron-standing-brazier-89d117', opts: { color: '#6d5b46' }, x: -5.4, z: -6.0, rot: 2.1, hit: [0.75, 2.2] },
+  { id: 'seafront-litter-bin-2e001f', opts: {}, x: 13, z: -7, rot: 1.2, hit: [0.55, 1.15] },
+  { id: 'seafront-litter-bin-2e001f', opts: {}, x: -10, z: 15, rot: 0.3, hit: [0.55, 1.15] },
+  { id: 'seafront-litter-bin-2e001f', opts: {}, x: 21, z: 19, rot: 2.7, hit: [0.55, 1.15] },
+  { id: 'delivery-tricycle-843727', opts: {}, x: -7.6, z: 5.2, rot: 1.9, hit: [1.3, 1.9] },
+];
+
+async function loadPolyforkProps() {
+  for (const spec of PF_PROPS) {
+    try {
+      const mod = await import(PF_CDN + spec.id + '.mjs');
+      if (typeof mod.createAsset !== 'function') continue;
+      const obj = mod.createAsset(spec.opts || {});
+      const y = heightAt(spec.x, spec.z) + crustY(spec.x, spec.z);
+      obj.position.set(spec.x, y, spec.z);
+      obj.rotation.y = spec.rot;
+      obj.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+      scene.add(obj);
+      if (spec.hit) addCollider(spec.x, spec.z, spec.hit[0], y + spec.hit[1], null);
+    } catch (err) {
+      console.warn('[polyfork] пропущен ассет', spec.id, err && err.message);
+    }
+  }
+}
+
 /* ---------------- база ---------------- */
 let depotGroup;
 let depotBaseY = 0;
@@ -4279,6 +4332,7 @@ buildScrapHeaps();
 buildMountains();
 buildDirt();
 buildGarbage();
+loadPolyforkProps();
 buildDepot();
 buildTool();
 buildArms();
