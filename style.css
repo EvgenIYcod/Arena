@@ -1085,3 +1085,361 @@ button.ghost:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
 }
 
 .row b.done { color: #fff2dc; text-shadow: 0 0 12px rgba(255, 190, 120, 0.85); }
+
+/* ==================================================================
+   КИНЕМАТОГРАФИЧНОЕ МЕНЮ (старт, выбор инструмента, справка)
+   Стиль: тонкая типографика, волосяные линии, тёмная вуаль над живой 3D-сценой
+   ================================================================== */
+.cine {
+  --hair: rgba(255, 255, 255, 0.14);
+  --hair-soft: rgba(255, 255, 255, 0.08);
+  --line: #ff8a3d;
+  --ink: #f1efec;
+  --ink-dim: rgba(241, 239, 236, 0.46);
+  --ink-faint: rgba(241, 239, 236, 0.26);
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.cine-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(125% 95% at 50% 44%, rgba(8, 7, 6, 0.12) 0%, rgba(6, 5, 4, 0.62) 58%, rgba(4, 4, 3, 0.95) 100%),
+    linear-gradient(180deg, rgba(4, 4, 3, 0.88) 0%, rgba(4, 4, 3, 0.10) 24%, rgba(4, 4, 3, 0.10) 66%, rgba(4, 4, 3, 0.94) 100%);
+  backdrop-filter: blur(3.5px) brightness(0.76) saturate(0.9);
+}
+
+.cine-top,
+.cine-mid,
+.cine-bottom,
+.cine-head,
+.tool-deck { position: relative; z-index: 1; }
+
+/* ---------- шапка и подвал ---------- */
+.cine-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 26px;
+}
+
+.cine-brand { text-align: left; }
+.cine-brand b {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  color: rgba(255, 255, 255, 0.92);
+}
+.cine-brand span {
+  display: block;
+  margin-top: 5px;
+  font-size: 9.5px;
+  letter-spacing: 0.26em;
+  color: var(--ink-faint);
+}
+
+.cine-btn {
+  padding: 9px 16px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: rgba(241, 239, 236, 0.8);
+  background: rgba(10, 9, 8, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+}
+.cine-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(20, 18, 16, 0.55);
+}
+
+.cine-bottom {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 13px 26px;
+  border-top: 1px solid var(--hair-soft);
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+}
+.cine-flex { flex: 1; }
+.cine-note {
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: var(--ink-faint);
+  text-transform: uppercase;
+}
+.cine-link {
+  padding: 2px 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--ink-dim);
+  background: none;
+  border: none;
+  text-transform: uppercase;
+  border-radius: 0;
+  border-bottom: 1px solid transparent;
+}
+.cine-link:hover {
+  color: #fff;
+  border-bottom-color: var(--line);
+}
+
+/* ---------- центральная зона главного меню ---------- */
+.cine-mid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  justify-items: center;
+  gap: clamp(18px, 4vw, 64px);
+  width: min(1180px, 94vw);
+  margin: 0 auto;
+  padding: 12px 0;
+}
+
+.cine-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 12px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--ink);
+  max-width: 300px;
+}
+.cine-opt-title {
+  font-size: clamp(17px, 2.1vw, 24px);
+  font-weight: 400;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.8);
+}
+.cine-opt-sub {
+  font-size: 9.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.cine-opt .cine-rule {
+  display: block;
+  width: 22px;
+  height: 1px;
+  margin-top: 2px;
+  background: var(--line);
+  opacity: 0;
+  transition: width 0.25s ease, opacity 0.25s ease;
+}
+.cine-opt:hover .cine-rule { width: 66px; opacity: 1; }
+.cine-opt:hover .cine-opt-title { color: #fff; }
+.cine-opt:hover .cine-opt-sub { color: var(--ink-dim); }
+
+.cine-ic {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: rgba(255, 255, 255, 0.78);
+  filter: none;
+}
+
+.cine-center {
+  position: relative;
+  text-align: center;
+  padding: 0 clamp(10px, 3vw, 42px);
+}
+.cine-title {
+  margin: 0;
+  font-size: clamp(40px, 7.4vw, 86px);
+  font-weight: 200;
+  letter-spacing: 0.2em;
+  line-height: 1;
+  color: #fdfcfa;
+  text-shadow: 0 4px 46px rgba(0, 0, 0, 0.85);
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  margin-right: -0.2em;
+}
+.cine-line {
+  margin-top: 16px;
+  font-size: 9.5px;
+  letter-spacing: 0.34em;
+  color: rgba(255, 255, 255, 0.5);
+  text-transform: uppercase;
+}
+.cine-meta {
+  margin-top: 10px;
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: var(--ink-faint);
+  text-transform: uppercase;
+}
+.cine-vert {
+  display: block;
+  width: 1px;
+  height: clamp(24px, 5vh, 54px);
+  margin: 14px auto;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+}
+
+/* ---------- экран выбора инструмента / справки ---------- */
+.cine-head {
+  width: min(1020px, 92vw);
+  margin: 0 auto 4px;
+  text-align: center;
+}
+.cine-p {
+  margin: 0 auto 18px;
+  max-width: 720px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: rgba(241, 239, 236, 0.62);
+}
+.cine-p kbd { margin: 0 2px; }
+
+.tool-deck {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: center;
+  gap: 14px;
+  width: min(1060px, 92vw);
+  margin: 0 auto;
+  padding: 10px 0 18px;
+}
+
+.tool-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 22px 18px;
+  text-align: left;
+  color: var(--ink);
+  background: rgba(12, 11, 10, 0.5);
+  border: 1px solid var(--hair);
+  border-left: 1px solid var(--hair);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+.tool-card:hover {
+  background: rgba(22, 20, 17, 0.62);
+  border-color: rgba(255, 255, 255, 0.34);
+  transform: translateY(-2px);
+}
+.tool-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+.tool-card .t-status {
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.tool-card .t-status.on { color: var(--line); }
+.tool-card .t-stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin-top: 6px;
+  padding-top: 13px;
+  border-top: 1px solid var(--hair-soft);
+  font-size: 11px;
+}
+.tool-card .t-stats span {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  font-size: 9.5px;
+  align-self: center;
+}
+.tool-card .t-stats b {
+  font-weight: 400;
+  color: rgba(241, 239, 236, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+.tool-card.on {
+  border-color: rgba(255, 138, 61, 0.75);
+  box-shadow: inset 2px 0 0 var(--line), 0 0 40px rgba(255, 138, 61, 0.08);
+}
+.tool-card.locked {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.tool-card.locked:hover { transform: none; border-color: var(--hair); }
+
+/* справка: сетка клавиш в новой рамке */
+.cine .controls-grid {
+  margin: 0 auto;
+  max-width: 780px;
+  background: rgba(12, 11, 10, 0.42);
+  border: 1px solid var(--hair-soft);
+  border-radius: 3px;
+  color: rgba(241, 239, 236, 0.7);
+  font-size: 12.5px;
+  gap: 10px 20px;
+  padding: 18px 22px;
+}
+.cine kbd {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.86);
+  border-radius: 3px;
+}
+
+/* ---------- мобильная раскладка ---------- */
+@media (max-width: 760px) {
+  .cine-mid {
+    grid-template-columns: 1fr;
+    gap: 4px;
+    align-content: center;
+    width: 92vw;
+  }
+  .cine-opt { padding: 12px 8px; gap: 8px; }
+  .cine-opt-title { font-size: 15px; letter-spacing: 0.22em; }
+  .cine-vert { height: 18px; margin: 8px auto; }
+  .cine-title { font-size: clamp(34px, 12vw, 52px); letter-spacing: 0.14em; }
+  .cine-line { font-size: 8.5px; letter-spacing: 0.24em; }
+  .cine-meta { font-size: 8.5px; }
+  .cine-top { padding: 14px 16px; }
+  .cine-bottom { gap: 14px; padding: 11px 16px; flex-wrap: wrap; }
+  .cine-note, .cine-link { font-size: 8.5px; }
+  .cine-brand b { font-size: 10.5px; letter-spacing: 0.26em; }
+  .cine-brand span { font-size: 8.5px; }
+  .tool-deck {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 4px 0 14px;
+    align-content: start;
+    overflow-y: auto;
+  }
+  .tool-card { padding: 16px 16px 14px; }
+  .cine-p { font-size: 12px; }
+  .cine .controls-grid { grid-template-columns: 1fr; font-size: 12px; }
+}
