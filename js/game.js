@@ -1718,7 +1718,11 @@ const GARBAGE_TYPES = [
 /* физические объекты на земле: игрок не проходит сквозь них */
 const colliders = [];
 function addCollider(x, z, r, top, item) {
-  colliders.push({ x, z, r, top, item: item || null });
+  colliders.push({ x, z, r, top, item: item || null, box: false });
+}
+/* коробка, повёрнутая по Y: точный след модели, а не круг «на глаз» */
+function addBoxCollider(x, z, hx, hz, rot, top, item) {
+  colliders.push({ x, z, hx, hz, rot, top, item: item || null, box: true });
 }
 
 function deformedRockGeometry(radius, jitter = 0.24, detail = 2) {
@@ -1978,8 +1982,25 @@ async function loadPolyforkProps() {
         o.castShadow = true;
         o.receiveShadow = true;
       });
+      // габариты считаем ДО поворота — это локальный след модели
+      const bb = new THREE.Box3().setFromObject(obj);
+      const hx = Math.max(0.22, (bb.max.x - bb.min.x) * 0.45);
+      const hz = Math.max(0.22, (bb.max.z - bb.min.z) * 0.45);
+      const midX = (bb.max.x + bb.min.x) * 0.5;
+      const midZ = (bb.max.z + bb.min.z) * 0.5;
+      const top = Math.max(0.4, bb.max.y);
       scene.add(obj);
-      if (spec.hit) addCollider(spec.x, spec.z, spec.hit[0], y + spec.hit[1], null);
+      const cs = Math.cos(spec.rot);
+      const sn = Math.sin(spec.rot);
+      addBoxCollider(
+        spec.x + midX * cs + midZ * sn,
+        spec.z - midX * sn + midZ * cs,
+        hx,
+        hz,
+        spec.rot,
+        y + top,
+        null
+      );
     } catch (err) {
       console.warn('[polyfork] пропущен ассет', spec.id, err && err.message);
     }
@@ -3865,16 +3886,38 @@ function updatePlayer(dt) {
     if (c.item && !c.item.alive) continue;
     const dx = player.pos.x - c.x;
     const dz = player.pos.z - c.z;
-    const rr = c.r + PLAYER_R;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > rr * rr) continue;
-    if (player.pos.y > c.top - 0.16) {
-      ground = Math.max(ground, c.top);
-      continue;
+
+    if (!c.box) {
+      const rr = c.r + PLAYER_R;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > rr * rr) continue;
+      if (player.pos.y > c.top - 0.16) {
+        ground = Math.max(ground, c.top);
+        continue;
+      }
+      const d = Math.sqrt(d2) || 0.001;
+      player.pos.x = clamp(c.x + (dx / d) * rr, -limit, limit);
+      player.pos.z = clamp(c.z + (dz / d) * rr, -limit, limit);
+    } else {
+      // в локальную систему коробки
+      const cs = Math.cos(c.rot);
+      const sn = Math.sin(c.rot);
+      const lx = dx * cs - dz * sn;
+      const lz = dx * sn + dz * cs;
+      const ex = c.hx + PLAYER_R;
+      const ez = c.hz + PLAYER_R;
+      if (Math.abs(lx) > ex || Math.abs(lz) > ez) continue;
+      if (player.pos.y > c.top - 0.16) {
+        ground = Math.max(ground, c.top);
+        continue;
+      }
+      let nlx = lx;
+      let nlz = lz;
+      if (ex - Math.abs(lx) < ez - Math.abs(lz)) nlx = (lx < 0 ? -1 : 1) * ex;
+      else nlz = (lz < 0 ? -1 : 1) * ez;
+      player.pos.x = clamp(c.x + nlx * cs + nlz * sn, -limit, limit);
+      player.pos.z = clamp(c.z - nlx * sn + nlz * cs, -limit, limit);
     }
-    const d = Math.sqrt(d2) || 0.001;
-    player.pos.x = clamp(c.x + (dx / d) * rr, -limit, limit);
-    player.pos.z = clamp(c.z + (dz / d) * rr, -limit, limit);
     const g2 = heightAt(player.pos.x, player.pos.z) + crustY(player.pos.x, player.pos.z);
     ground = Math.max(ground, g2);
   }
