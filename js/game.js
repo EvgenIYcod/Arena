@@ -1946,7 +1946,7 @@ const PF_CDN = 'https://polyfork.dev/cdn/';
 const PF_PROPS = [
   {
     id: 'steel-wreck-hull-section-b3132a',
-    opts: { colorway: 'grey-steel', damage: 0.8, health: 0, plate: '#8d7660', rust: '#a85a2c' },
+    opts: { colorway: 'grey-steel', damage: 0.5, health: 0, plate: '#8d7660', rust: '#a85a2c' },
     x: 34,
     z: -28,
     rot: 0.6,
@@ -1954,7 +1954,7 @@ const PF_PROPS = [
   },
   {
     id: 'steel-wreck-hull-section-b3132a',
-    opts: { colorway: 'grey-steel', damage: 1, health: 0, plate: '#857055', rust: '#9c5228' },
+    opts: { colorway: 'grey-steel', damage: 0.65, health: 0, plate: '#857055', rust: '#9c5228' },
     x: -44,
     z: 31,
     rot: 2.4,
@@ -1974,6 +1974,13 @@ async function loadPolyforkProps() {
       const mod = await import(PF_CDN + spec.id + '.mjs');
       if (typeof mod.createAsset !== 'function') continue;
       const obj = mod.createAsset(spec.opts || {});
+      // габариты снимаем ДО переноса и поворота — только так это локальный след модели
+      const bb = new THREE.Box3().setFromObject(obj);
+      const hx = Math.max(0.22, (bb.max.x - bb.min.x) * 0.45);
+      const hz = Math.max(0.22, (bb.max.z - bb.min.z) * 0.45);
+      const midX = (bb.max.x + bb.min.x) * 0.5;
+      const midZ = (bb.max.z + bb.min.z) * 0.5;
+      const top = Math.max(0.4, bb.max.y - bb.min.y);
       const y = heightAt(spec.x, spec.z) + crustY(spec.x, spec.z);
       obj.position.set(spec.x, y, spec.z);
       obj.rotation.y = spec.rot;
@@ -1982,13 +1989,6 @@ async function loadPolyforkProps() {
         o.castShadow = true;
         o.receiveShadow = true;
       });
-      // габариты считаем ДО поворота — это локальный след модели
-      const bb = new THREE.Box3().setFromObject(obj);
-      const hx = Math.max(0.22, (bb.max.x - bb.min.x) * 0.45);
-      const hz = Math.max(0.22, (bb.max.z - bb.min.z) * 0.45);
-      const midX = (bb.max.x + bb.min.x) * 0.5;
-      const midZ = (bb.max.z + bb.min.z) * 0.5;
-      const top = Math.max(0.4, bb.max.y);
       scene.add(obj);
       const cs = Math.cos(spec.rot);
       const sn = Math.sin(spec.rot);
